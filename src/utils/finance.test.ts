@@ -33,6 +33,8 @@ import {
   safeReadJson,
   splitOpenInvoicesByDueStatus,
   validateInvoiceDeletion,
+  validateUserAccountPayload,
+  validateUserDeleteOrDemote,
 } from './finance';
 import type {
   IncomeTransaction,
@@ -1335,6 +1337,95 @@ test('safeReadJson handles valid JSON, empty responses, and HTML responses clean
     /mengembalikan halaman HTML/
   );
 });
+
+test('validateUserAccountPayload enforces unique username/email, format, and password length rules', () => {
+  const existing = [
+    { id: 'u1', username: 'admin', email: 'admin@alikhlash.sch.id' },
+    { id: 'u2', username: 'bendahara', email: 'bendahara@alikhlash.sch.id' },
+  ];
+
+  const dupUser = validateUserAccountPayload({
+    mode: 'create',
+    existingUsers: existing,
+    username: 'ADMIN',
+    displayName: 'Admin Kedua',
+    role: 'administrator',
+    password: 'Password123!',
+  });
+  assert.equal(dupUser.ok, false);
+
+  const dupEmail = validateUserAccountPayload({
+    mode: 'create',
+    existingUsers: existing,
+    username: 'bendahara2',
+    displayName: 'Bendahara 2',
+    email: 'BENDahara@alikhlash.sch.id',
+    role: 'bendahara',
+    password: 'Password123!',
+  });
+  assert.equal(dupEmail.ok, false);
+
+  const editOk = validateUserAccountPayload({
+    mode: 'edit',
+    existingUsers: existing,
+    targetUserId: 'u2',
+    username: 'bendahara',
+    displayName: 'Ibu Siti Aminah',
+    email: 'bendahara@alikhlash.sch.id',
+    role: 'bendahara',
+    password: '',
+  });
+  assert.equal(editOk.ok, true);
+  if (editOk.ok) {
+    assert.equal(editOk.password, undefined);
+  }
+});
+
+test('validateUserDeleteOrDemote protects self-account and the last active administrator', () => {
+  const onlyOneAdmin = [
+    { id: 'u1', role: 'administrator' as const, isActive: true },
+    { id: 'u2', role: 'bendahara' as const, isActive: true },
+  ];
+
+  const delSelf = validateUserDeleteOrDemote({
+    action: 'delete',
+    actorUserId: 'u1',
+    targetUser: onlyOneAdmin[0],
+    allUsers: onlyOneAdmin,
+  });
+  assert.equal(delSelf.ok, false);
+
+  const delLastAdmin = validateUserDeleteOrDemote({
+    action: 'delete',
+    actorUserId: 'u-other',
+    targetUser: onlyOneAdmin[0],
+    allUsers: onlyOneAdmin,
+  });
+  assert.equal(delLastAdmin.ok, false);
+
+  const delBendahara = validateUserDeleteOrDemote({
+    action: 'delete',
+    actorUserId: 'u1',
+    targetUser: onlyOneAdmin[1],
+    allUsers: onlyOneAdmin,
+  });
+  assert.equal(delBendahara.ok, true);
+
+  const twoAdmins = [
+    ...onlyOneAdmin,
+    { id: 'u3', role: 'administrator' as const, isActive: true },
+  ];
+  const demoteSecond = validateUserDeleteOrDemote({
+    action: 'edit',
+    actorUserId: 'u1',
+    targetUser: twoAdmins[2],
+    nextRole: 'bendahara',
+    nextIsActive: true,
+    allUsers: twoAdmins,
+  });
+  assert.equal(demoteSecond.ok, true);
+});
+
 
 
 

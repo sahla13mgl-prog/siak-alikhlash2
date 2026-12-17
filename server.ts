@@ -21,6 +21,8 @@ import {
   prepareFullAcademicYearSppInvoices,
   toSafeIntegerRupiah,
   validateInvoiceDeletion,
+  validateUserAccountPayload,
+  validateUserDeleteOrDemote,
   type PermissionAction,
   type PermissionResource,
   type SppYearPackageScope,
@@ -621,7 +623,14 @@ export function createApiApp(options?: { isServerless?: boolean }) {
       }
     }
     const scoped = filterStateForRole(db, req.authUser!);
-    res.json(scoped);
+    const actorRecord = db.storedUsers.find((u) => u.id === req.authUser!.userId && u.isActive);
+    const currentUser: UserAccount | undefined = actorRecord
+      ? (() => {
+          const { passwordHash: _h, passwordSalt: _s, ...pub } = actorRecord;
+          return pub;
+        })()
+      : undefined;
+    res.json({ ...scoped, currentUser });
   });
 
   // School Profile (Admin only for update)
@@ -2463,17 +2472,13 @@ export function createApiApp(options?: { isServerless?: boolean }) {
     requirePermission('users', 'write'),
     async (req: AuthenticatedRequest, res) => {
       const { username, displayName, email, role, password, studentId } = req.body as {
-        username: string;
-        displayName: string;
+        username?: string;
+        displayName?: string;
         email?: string;
-        role: UserRole;
-        password: string;
+        role?: UserRole;
+        password?: string;
         studentId?: string;
       };
-      if (!username || !displayName || !role || !password) {
-        res.status(400).json({ error: 'Username, nama, peran, dan password wajib diisi.' });
-        return;
-      }
       if (req.authUser!.role === 'bendahara' && role !== 'siswa') {
         res.status(403).json({ error: 'Bendahara hanya berwenang mengelola akun siswa.' });
         return;
@@ -2481,19 +2486,33 @@ export function createApiApp(options?: { isServerless?: boolean }) {
 
       try {
         const created = await withStoreTransaction((db) => {
-          if (db.storedUsers.some((u) => u.username.toLowerCase() === username.trim().toLowerCase())) {
-            throw new Error('Username sudah digunakan.');
+          const validation = validateUserAccountPayload({
+            mode: 'create',
+            existingUsers: db.storedUsers,
+            username,
+            displayName,
+            email,
+            role,
+            password,
+          });
+          if (!validation.ok) {
+            throw new Error(validation.error);
           }
-          const creds = hashPassword(password);
+          const cleanStudentId =
+            validation.role === 'siswa' && studentId ? String(studentId).trim() : undefined;
+          if (cleanStudentId && !db.students.some((s) => s.id === cleanStudentId)) {
+            throw new Error('Data siswa yang ditautkan tidak ditemukan.');
+          }
+          const creds = hashPassword(validation.password!);
           const id = `usr-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
           const nowIso = new Date().toISOString();
           db.storedUsers.push({
             id,
-            username: username.trim(),
-            displayName: displayName.trim(),
-            email: email?.trim(),
-            role,
-            studentId,
+            username: validation.username,
+            displayName: validation.displayName,
+            email: validation.email,
+            role: validation.role,
+            studentId: cleanStudentId,
             isActive: true,
             createdAt: nowIso,
             passwordHash: creds.hash,
@@ -2501,11 +2520,11 @@ export function createApiApp(options?: { isServerless?: boolean }) {
           });
           const pub: UserAccount = {
             id,
-            username: username.trim(),
-            displayName: displayName.trim(),
-            email: email?.trim(),
-            role,
-            studentId,
+            username: validation.username,
+            displayName: validation.displayName,
+            email: validation.email,
+            role: validation.role,
+            studentId: cleanStudentId,
             isActive: true,
             createdAt: nowIso,
           };
@@ -2523,6 +2542,152 @@ export function createApiApp(options?: { isServerless?: boolean }) {
         res.status(201).json(created);
       } catch (err: unknown) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal membuat akun.' });
+      }
+    }
+  );
+
+  app.put(
+    '/api/users/:id',
+    requireAuth,
+    requirePermission('users', 'write'),
+    async (req: AuthenticatedRequest, res) => {
+      const { id } = req.params;
+      const { username, displayName, email, role, password, studentId, isActive } = req.body as {
+        username?: string;
+        displayName?: string;
+        email?: string;
+        role?: UserRole;
+        password?: string;
+        studentId?: string;
+        isActive?: boolean;
+      };
+
+      try {
+        const updated = await withStoreTransaction((db) => {
+          const target = db.storedUsers.find((u) => u.id === id);
+          if (!target) {
+            throw new Error('Akun pengguna tidak ditemukan.');
+          }
+          const validation = validateUserAccountPayload({
+            mode: 'edit',
+            existingUsers: db.storedUsers,
+            targetUserId: target.id,
+            username: username ?? target.username,
+            displayName: displayName ?? target.displayName,
+            email: email !== undefined ? email : target.email,
+            role: role ?? target.role,
+            password,
+          });
+          if (!validation.ok) {
+            throw new Error(validation.error);
+          }
+
+          const nextIsActive = typeof isActive === 'boolean' ? isActive : target.isActive;
+          const safety = validateUserDeleteOrDemote({
+            action: 'edit',
+            actorUserId: req.authUser!.userId,
+            targetUser: target,
+            nextRole: validation.role,
+            nextIsActive,
+            allUsers: db.storedUsers,
+          });
+          if (!safety.ok) {
+            throw new Error(safety.error);
+          }
+
+          const cleanStudentId =
+            validation.role === 'siswa'
+              ? (studentId !== undefined ? String(studentId).trim() || undefined : target.studentId)
+              : undefined;
+          if (cleanStudentId && !db.students.some((s) => s.id === cleanStudentId)) {
+            throw new Error('Data siswa yang ditautkan tidak ditemukan.');
+          }
+
+          const beforeSummary = `${target.username} (${target.role}, ${target.isActive ? 'Aktif' : 'Nonaktif'})`;
+          const nowIso = new Date().toISOString();
+
+          target.username = validation.username;
+          target.displayName = validation.displayName;
+          target.email = validation.email;
+          target.role = validation.role;
+          target.studentId = cleanStudentId;
+          target.isActive = nextIsActive;
+          target.updatedAt = nowIso;
+
+          if (validation.password) {
+            const creds = hashPassword(validation.password);
+            target.passwordHash = creds.hash;
+            target.passwordSalt = creds.salt;
+          }
+
+          const { passwordHash: _h, passwordSalt: _s, ...pub } = target;
+          const pubIdx = db.users.findIndex((u) => u.id === target.id);
+          if (pubIdx >= 0) {
+            db.users[pubIdx] = pub;
+          } else {
+            db.users.push(pub);
+          }
+
+          appendAudit(
+            db,
+            req.authUser!,
+            'UBAH_AKUN',
+            'users',
+            target.id,
+            `Memperbarui akun ${target.username} (${target.role}).`,
+            beforeSummary,
+            `${target.username} (${target.role}, ${target.isActive ? 'Aktif' : 'Nonaktif'})`
+          );
+          return pub;
+        });
+        res.json(updated);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Gagal memperbarui akun.';
+        const status = msg.includes('tidak ditemukan') ? 404 : 400;
+        res.status(status).json({ error: msg });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/users/:id',
+    requireAuth,
+    requirePermission('users', 'delete'),
+    async (req: AuthenticatedRequest, res) => {
+      const { id } = req.params;
+      try {
+        const removed = await withStoreTransaction((db) => {
+          const idx = db.storedUsers.findIndex((u) => u.id === id);
+          if (idx < 0) {
+            throw new Error('Akun pengguna tidak ditemukan.');
+          }
+          const target = db.storedUsers[idx];
+          const safety = validateUserDeleteOrDemote({
+            action: 'delete',
+            actorUserId: req.authUser!.userId,
+            targetUser: target,
+            allUsers: db.storedUsers,
+          });
+          if (!safety.ok) {
+            throw new Error(safety.error);
+          }
+          db.storedUsers.splice(idx, 1);
+          db.users = db.users.filter((u) => u.id !== id);
+          appendAudit(
+            db,
+            req.authUser!,
+            'HAPUS_AKUN',
+            'users',
+            id,
+            `Menghapus akun ${target.username} (${target.displayName} · ${target.role}).`
+          );
+          return { ok: true, id };
+        });
+        res.json(removed);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Gagal menghapus akun.';
+        const status = msg.includes('tidak ditemukan') ? 404 : 400;
+        res.status(status).json({ error: msg });
       }
     }
   );

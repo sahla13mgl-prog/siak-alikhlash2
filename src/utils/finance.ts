@@ -2319,3 +2319,129 @@ export async function safeReadJson<T = Record<string, any>>(res: Response): Prom
     throw new Error(`Respons server bukan JSON yang valid (HTTP ${res.status}).`);
   }
 }
+
+const ALLOWED_USER_ROLES: UserRole[] = ['administrator', 'bendahara', 'komite', 'siswa'];
+
+export function validateUserAccountPayload(params: {
+  mode: 'create' | 'edit';
+  existingUsers: Array<{ id: string; username: string; email?: string }>;
+  targetUserId?: string;
+  username?: string;
+  displayName?: string;
+  email?: string;
+  role?: string;
+  password?: string;
+}): {
+  ok: true;
+  username: string;
+  displayName: string;
+  email?: string;
+  role: UserRole;
+  password?: string;
+} | {
+  ok: false;
+  error: string;
+} {
+  const cleanUsername = String(params.username || '').trim();
+  const cleanDisplayName = String(params.displayName || '').trim();
+  const rawEmail = params.email !== undefined ? String(params.email).trim().toLowerCase() : '';
+  const cleanRole = params.role as UserRole;
+  const rawPassword = params.password !== undefined ? String(params.password) : '';
+
+  if (!cleanUsername || !cleanDisplayName || !params.role) {
+    return { ok: false, error: 'Username, nama lengkap, dan peran wajib diisi.' };
+  }
+  if (/\s/.test(cleanUsername)) {
+    return { ok: false, error: 'Username tidak boleh mengandung spasi.' };
+  }
+  if (!ALLOWED_USER_ROLES.includes(cleanRole)) {
+    return { ok: false, error: 'Peran pengguna tidak valid.' };
+  }
+  if (rawEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+    return { ok: false, error: 'Format alamat email tidak valid.' };
+  }
+  if (params.mode === 'create' && rawPassword.length < 6) {
+    return { ok: false, error: 'Password awal minimal 6 karakter.' };
+  }
+  if (params.mode === 'edit' && rawPassword.length > 0 && rawPassword.length < 6) {
+    return { ok: false, error: 'Password baru minimal 6 karakter.' };
+  }
+
+  const duplicateUsername = params.existingUsers.find(
+    (u) =>
+      u.id !== params.targetUserId &&
+      u.username.trim().toLowerCase() === cleanUsername.toLowerCase()
+  );
+  if (duplicateUsername) {
+    return { ok: false, error: 'Username sudah digunakan oleh akun lain.' };
+  }
+
+  if (rawEmail) {
+    const duplicateEmail = params.existingUsers.find(
+      (u) => u.id !== params.targetUserId && (u.email || '').trim().toLowerCase() === rawEmail
+    );
+    if (duplicateEmail) {
+      return { ok: false, error: 'Email sudah terdaftar pada akun lain.' };
+    }
+  }
+
+  return {
+    ok: true,
+    username: cleanUsername,
+    displayName: cleanDisplayName,
+    email: rawEmail || undefined,
+    role: cleanRole,
+    password: rawPassword.length > 0 ? rawPassword : undefined,
+  };
+}
+
+export function validateUserDeleteOrDemote(params: {
+  action: 'delete' | 'edit';
+  actorUserId: string;
+  targetUser: { id: string; role: UserRole; isActive: boolean };
+  nextRole?: UserRole;
+  nextIsActive?: boolean;
+  allUsers: Array<{ id: string; role: UserRole; isActive: boolean }>;
+}): { ok: true } | { ok: false; error: string } {
+  const activeAdmins = params.allUsers.filter(
+    (u) => u.role === 'administrator' && u.isActive
+  );
+
+  if (params.action === 'delete') {
+    if (params.targetUser.id === params.actorUserId) {
+      return { ok: false, error: 'Tidak dapat menghapus akun yang sedang digunakan untuk login.' };
+    }
+    if (
+      params.targetUser.role === 'administrator' &&
+      params.targetUser.isActive &&
+      activeAdmins.length <= 1
+    ) {
+      return { ok: false, error: 'Minimal harus tersisa satu akun Administrator aktif.' };
+    }
+    return { ok: true };
+  }
+
+  const nextRole = params.nextRole ?? params.targetUser.role;
+  const nextActive = params.nextIsActive ?? params.targetUser.isActive;
+
+  if (params.targetUser.id === params.actorUserId) {
+    if (!nextActive) {
+      return { ok: false, error: 'Tidak dapat menonaktifkan akun yang sedang login.' };
+    }
+    if (params.targetUser.role === 'administrator' && nextRole !== 'administrator') {
+      return { ok: false, error: 'Tidak dapat menurunkan peran akun Administrator Anda sendiri.' };
+    }
+  }
+
+  if (
+    params.targetUser.role === 'administrator' &&
+    params.targetUser.isActive &&
+    (nextRole !== 'administrator' || !nextActive) &&
+    activeAdmins.length <= 1
+  ) {
+    return { ok: false, error: 'Minimal harus tersisa satu akun Administrator aktif.' };
+  }
+
+  return { ok: true };
+}
+

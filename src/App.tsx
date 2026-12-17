@@ -168,17 +168,84 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
+const SESSION_TOKEN_KEY = 'siak_auth_token_v1';
+const ACTIVE_TAB_KEY = 'siak_active_tab_v1';
+const VALID_TABS: ReadonlySet<NavTab> = new Set([
+  'dashboard',
+  'buku_induk',
+  'billing',
+  'arrears_billing',
+  'daftar_ulang',
+  'spp',
+  'income',
+  'expense',
+  'adjustment',
+  'reports',
+  'smart_search',
+  'audit',
+  'settings',
+]);
+
+function readStoredToken(): string | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const saved = window.localStorage.getItem(SESSION_TOKEN_KEY);
+    return saved && saved.trim() ? saved.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistStoredToken(nextToken: string | null): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (nextToken) {
+      window.localStorage.setItem(SESSION_TOKEN_KEY, nextToken);
+    } else {
+      window.localStorage.removeItem(SESSION_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage restriction errors
+  }
+}
+
+function readStoredActiveTab(): NavTab {
+  try {
+    if (typeof window === 'undefined') return 'dashboard';
+    const saved = window.sessionStorage.getItem(ACTIVE_TAB_KEY) as NavTab | null;
+    if (saved && VALID_TABS.has(saved)) {
+      return saved;
+    }
+  } catch {
+    // Ignore
+  }
+  return 'dashboard';
+}
+
+function persistStoredActiveTab(tab: NavTab | null): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (tab) {
+      window.sessionStorage.setItem(ACTIVE_TAB_KEY, tab);
+    } else {
+      window.sessionStorage.removeItem(ACTIVE_TAB_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
 function MainApp() {
   const [publicSchool, setPublicSchool] = useState<SchoolProfile>(FALLBACK_SCHOOL);
   const [demoMode, setDemoMode] = useState(true);
 
-  // Strictly in-memory session state (never stored in localStorage/sessionStorage)
-  const [token, setToken] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(() => readStoredToken());
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [workspaceAccessToken, setWorkspaceAccessToken] = useState<string | null>(null);
   const [appState, setAppState] = useState<AppDatabaseState | null>(null);
+  const [restoringSession, setRestoringSession] = useState<boolean>(() => Boolean(readStoredToken()));
 
-  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<NavTab>(() => readStoredActiveTab());
   const [billingMenuOpen, setBillingMenuOpen] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -238,8 +305,7 @@ function MainApp() {
     };
   }, [notifOpen, globalSearchOpen, mobileMenuOpen]);
 
-  // Load public branding for login screen
-  useEffect(() => {
+  const fetchPublicBranding = useCallback(() => {
     fetch('/api/public/school')
       .then((r) => safeReadJson<{ schoolProfile?: SchoolProfile; demoMode?: boolean }>(r))
       .then((data) => {
@@ -249,28 +315,72 @@ function MainApp() {
       .catch(() => {});
   }, []);
 
-  const fetchAppState = useCallback(
-    async (authToken: string) => {
-      const res = await fetch('/api/state', {
-        headers: { Authorization: `Bearer ${authToken}` },
+  // Load public branding for login screen
+  useEffect(() => {
+    fetchPublicBranding();
+  }, [fetchPublicBranding]);
+
+  const fetchAppState = useCallback(async (authToken: string) => {
+    const res = await fetch('/api/state', {
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+    if (res.status === 401 || res.status === 403) {
+      persistStoredToken(null);
+      persistStoredActiveTab(null);
+      setToken(null);
+      setCurrentUser(null);
+      setAppState(null);
+      return;
+    }
+    const data = await safeReadJson<AppDatabaseState>(res);
+    if (!res.ok) {
+      throw new Error('Gagal memuat data aplikasi.');
+    }
+    setAppState(data);
+    if (data.currentUser) {
+      setCurrentUser(data.currentUser);
+    }
+    if (data.schoolProfile) {
+      setPublicSchool(data.schoolProfile);
+    }
+    if (typeof data.settings?.demoMode === 'boolean') {
+      setDemoMode(data.settings.demoMode);
+    }
+  }, []);
+
+  // Automatically restore active session across F5 / browser reload
+  useEffect(() => {
+    if (!token || (currentUser && appState)) {
+      setRestoringSession(false);
+      return;
+    }
+    let cancelled = false;
+    setRestoringSession(true);
+    fetchAppState(token)
+      .catch(() => {
+        if (!cancelled) {
+          persistStoredToken(null);
+          persistStoredActiveTab(null);
+          setToken(null);
+          setCurrentUser(null);
+          setAppState(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setRestoringSession(false);
+        }
       });
-      if (res.status === 401) {
-        setToken(null);
-        setCurrentUser(null);
-        setAppState(null);
-        return;
-      }
-      const data = await safeReadJson<AppDatabaseState>(res);
-      if (!res.ok) {
-        throw new Error('Gagal memuat data aplikasi.');
-      }
-      setAppState(data);
-      if (data.schoolProfile) {
-        setPublicSchool(data.schoolProfile);
-      }
-    },
-    []
-  );
+    return () => {
+      cancelled = true;
+    };
+  }, [token, currentUser, appState, fetchAppState]);
+
+  useEffect(() => {
+    if (token && currentUser) {
+      persistStoredActiveTab(activeTab);
+    }
+  }, [activeTab, token, currentUser]);
 
   const handleCredentialLogin = async (role: UserRole, username: string, password: string) => {
     const res = await fetch('/api/auth/login', {
@@ -282,9 +392,12 @@ function MainApp() {
     if (!res.ok || !data.token || !data.user) {
       throw new Error(data.error || 'Login gagal.');
     }
+    persistStoredToken(data.token);
+    persistStoredActiveTab('dashboard');
     setToken(data.token);
     setCurrentUser(data.user);
     setActiveTab('dashboard');
+    setRestoringSession(false);
     await fetchAppState(data.token);
   };
 
@@ -306,9 +419,12 @@ function MainApp() {
     if (!res.ok || !data.token || !data.user) {
       throw new Error(data.error || 'Login Google gagal diverifikasi oleh server.');
     }
+    persistStoredToken(data.token);
+    persistStoredActiveTab('dashboard');
     setToken(data.token);
     setCurrentUser(data.user);
     setActiveTab('dashboard');
+    setRestoringSession(false);
     await fetchAppState(data.token);
   };
 
@@ -343,14 +459,19 @@ function MainApp() {
       }).catch(() => {});
     }
     await signOutFirebase().catch(() => {});
+    persistStoredToken(null);
+    persistStoredActiveTab(null);
     setToken(null);
     setCurrentUser(null);
     setWorkspaceAccessToken(null);
     setAppState(null);
+    setActiveTab('dashboard');
+    setRestoringSession(false);
     clearTxPrefill();
     setReceiptTx(null);
     setNotifOpen(false);
     setMobileMenuOpen(false);
+    fetchPublicBranding();
   };
 
   const refreshState = useCallback(async () => {
@@ -456,6 +577,18 @@ function MainApp() {
     }
     return list.slice(0, 10);
   }, [appState, globalQuery]);
+
+  if (restoringSession && token && (!currentUser || !appState)) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="rounded-2xl border border-slate-200 bg-white px-8 py-6 shadow-sm text-center space-y-2">
+          <div className="w-8 h-8 mx-auto rounded-full border-2 border-emerald-600 border-t-transparent animate-spin" />
+          <p className="text-sm font-bold text-slate-900">{publicSchool.name}</p>
+          <p className="text-xs text-slate-500">Memulihkan sesi masuk Anda...</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!token || !currentUser || !appState) {
     return (

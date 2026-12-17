@@ -4,6 +4,8 @@ import {
   CloudUpload,
   DatabaseBackup,
   Download,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   FileText,
   FolderOpen,
@@ -12,7 +14,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { AppDatabaseState, IncomeTransaction, UserAccount, UserRole } from '../types';
+import type { AppDatabaseState, IncomeTransaction, UserAccount } from '../types';
 import {
   calculateCashSummary,
   calculateTotalArrears,
@@ -25,6 +27,7 @@ import {
 import { exportFormalReportPdf, exportRowsToExcel } from '../utils/exportUtils';
 import { CategoryInstallmentReport } from './CategoryInstallmentReport';
 import { SppMonthlyReport } from './SppMonthlyReport';
+import { UserManagementPanel } from './UserManagementPanel';
 import {
   exportReportToGoogleDocs,
   exportReportToGoogleSheets,
@@ -101,15 +104,9 @@ export const ReportsAndAuditView: React.FC<ReportsAndAuditViewProps> = ({
 
   // Settings & Accounts
   const [settingsForm, setSettingsForm] = useState(state.settings);
+  const [savingDemoMode, setSavingDemoMode] = useState(false);
   const [driveFiles, setDriveFiles] = useState<GoogleDriveFileItem[]>([]);
   const [loadingDrive, setLoadingDrive] = useState(false);
-  const [newUserForm, setNewUserForm] = useState({
-    username: '',
-    displayName: '',
-    email: '',
-    role: 'bendahara' as UserRole,
-    password: '',
-  });
   const [auditSearch, setAuditSearch] = useState('');
 
   const isAdmin = currentUser.role === 'administrator';
@@ -463,11 +460,41 @@ export const ReportsAndAuditView: React.FC<ReportsAndAuditViewProps> = ({
         },
         body: JSON.stringify(settingsForm),
       });
-      if (!res.ok) throw new Error('Gagal menyimpan pengaturan.');
+      const data = await safeReadJson<{ error?: string }>(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal menyimpan pengaturan.');
       await onRefresh();
       onNotify('success', 'Pengaturan sistem berhasil disimpan.');
     } catch (err: unknown) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.');
+    }
+  };
+
+  const handleToggleDemoMode = async () => {
+    const nextDemoMode = !state.settings.demoMode;
+    setSavingDemoMode(true);
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ demoMode: nextDemoMode }),
+      });
+      const data = await safeReadJson<{ error?: string }>(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal mengubah mode demo.');
+      setSettingsForm((prev) => ({ ...prev, demoMode: nextDemoMode }));
+      await onRefresh();
+      onNotify(
+        'success',
+        nextDemoMode
+          ? 'Mode Demo diaktifkan — tombol akun demo tampil kembali di halaman login.'
+          : 'Mode Demo dinonaktifkan — tombol akun demo kini disembunyikan dari halaman login.'
+      );
+    } catch (err: unknown) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal mengubah mode demo.');
+    } finally {
+      setSavingDemoMode(false);
     }
   };
 
@@ -533,27 +560,6 @@ export const ReportsAndAuditView: React.FC<ReportsAndAuditViewProps> = ({
       onNotify('error', err instanceof Error ? err.message : 'Gagal membaca Google Drive.');
     } finally {
       setLoadingDrive(false);
-    }
-  };
-
-  const handleCreateUser = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const res = await fetch('/api/users', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(newUserForm),
-      });
-      const data = await safeReadJson(res);
-      if (!res.ok) throw new Error(data.error || 'Gagal membuat akun.');
-      setNewUserForm({ username: '', displayName: '', email: '', role: 'bendahara', password: '' });
-      await onRefresh();
-      onNotify('success', `Akun ${data.username} berhasil dibuat.`);
-    } catch (err: unknown) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal membuat akun.');
     }
   };
 
@@ -1088,6 +1094,60 @@ export const ReportsAndAuditView: React.FC<ReportsAndAuditViewProps> = ({
         </ol>
       </div>
 
+      {/* Login Demo Mode Control (Admin Only) */}
+      {isAdmin && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              {state.settings.demoMode ? (
+                <Eye className="w-5 h-5 text-amber-600" />
+              ) : (
+                <EyeOff className="w-5 h-5 text-emerald-700" />
+              )}
+              <h3 className="text-base font-bold text-slate-900">
+                Mode Demo Halaman Login
+              </h3>
+            </div>
+            <p className="text-xs text-slate-600">
+              {state.settings.demoMode
+                ? 'Saat ini tombol contoh (Demo Admin, Bendahara, Siswa, Komite) sedang TAMPIL di halaman login. Nonaktifkan saat sistem siap dipakai resmi oleh sekolah.'
+                : 'Saat ini Mode Demo sedang NONAKTIF. Tombol login demo disembunyikan sehingga hanya akun resmi yang dapat masuk.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            <span
+              className={`text-xs font-semibold ${
+                state.settings.demoMode ? 'text-amber-700' : 'text-emerald-700'
+              }`}
+            >
+              Status: {state.settings.demoMode ? 'Tampil (Demo)' : 'Disembunyikan (Resmi)'}
+            </span>
+            <button
+              type="button"
+              disabled={savingDemoMode}
+              onClick={handleToggleDemoMode}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold text-white transition-colors disabled:opacity-60 ${
+                state.settings.demoMode
+                  ? 'bg-amber-600 hover:bg-amber-700'
+                  : 'bg-emerald-700 hover:bg-emerald-800'
+              }`}
+            >
+              {state.settings.demoMode ? (
+                <>
+                  <EyeOff className="w-3.5 h-3.5" />
+                  {savingDemoMode ? 'Menyimpan...' : 'Hilangkan Tombol Demo'}
+                </>
+              ) : (
+                <>
+                  <Eye className="w-3.5 h-3.5" />
+                  {savingDemoMode ? 'Menyimpan...' : 'Tampilkan Tombol Demo'}
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Backup & Restore + Google Drive (Admin Only) */}
       {isAdmin ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1318,81 +1378,14 @@ export const ReportsAndAuditView: React.FC<ReportsAndAuditViewProps> = ({
 
       {/* Account Management (Admin Only) */}
       {isAdmin && (
-        <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
-          <h3 className="text-base font-bold text-slate-900">Manajemen Akun Pengguna</h3>
-          <form onSubmit={handleCreateUser} className="grid grid-cols-1 sm:grid-cols-5 gap-3">
-            <input
-              required
-              type="text"
-              placeholder="Username"
-              value={newUserForm.username}
-              onChange={(e) => setNewUserForm({ ...newUserForm, username: e.target.value })}
-              className="h-10 rounded-lg border border-slate-300 px-3 text-sm"
-            />
-            <input
-              required
-              type="text"
-              placeholder="Nama Lengkap"
-              value={newUserForm.displayName}
-              onChange={(e) => setNewUserForm({ ...newUserForm, displayName: e.target.value })}
-              className="h-10 rounded-lg border border-slate-300 px-3 text-sm"
-            />
-            <select
-              value={newUserForm.role}
-              onChange={(e) =>
-                setNewUserForm({ ...newUserForm, role: e.target.value as UserRole })
-              }
-              className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm"
-            >
-              <option value="administrator">Administrator</option>
-              <option value="bendahara">Bendahara</option>
-              <option value="komite">Komite Sekolah</option>
-              <option value="siswa">Siswa</option>
-            </select>
-            <input
-              required
-              minLength={6}
-              type="password"
-              placeholder="Password awal"
-              value={newUserForm.password}
-              onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })}
-              className="h-10 rounded-lg border border-slate-300 px-3 text-sm"
-            />
-            <button
-              type="submit"
-              className="h-10 rounded-lg bg-emerald-700 px-4 text-xs font-semibold text-white hover:bg-emerald-800"
-            >
-              Tambah Akun
-            </button>
-          </form>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                  <th className="py-2.5 px-3">Username</th>
-                  <th className="py-2.5 px-3">Nama</th>
-                  <th className="py-2.5 px-3">Peran</th>
-                  <th className="py-2.5 px-3">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {state.users.map((u) => (
-                  <tr key={u.id}>
-                    <td className="py-2.5 px-3 font-mono text-slate-800">{u.username}</td>
-                    <td className="py-2.5 px-3 font-medium text-slate-900">{u.displayName}</td>
-                    <td className="py-2.5 px-3 capitalize text-emerald-800 font-semibold">
-                      {u.role}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      {u.isActive ? 'Aktif' : 'Nonaktif'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <UserManagementPanel
+          users={state.users}
+          students={state.students}
+          currentUser={currentUser}
+          token={token}
+          onRefresh={onRefresh}
+          onNotify={onNotify}
+        />
       )}
       {confirmModal}
     </div>

@@ -1969,6 +1969,140 @@
   ],
   "auditLogs": [
     {
+      "id": "aud-1797516267185-0d11e2",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "UBAH_PENGATURAN",
+      "entityType": "system_settings",
+      "entityId": "settings",
+      "summary": "Memperbarui pengaturan sistem dan konfigurasi template.",
+      "createdAt": "2026-12-17T14:04:27.185Z"
+    },
+    {
+      "id": "aud-1797516266028-fb14e7",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "LOGIN",
+      "entityType": "users",
+      "entityId": "usr-admin-1",
+      "summary": "Ustadz Muhammad Taqiyyuddin, S.Pd. (administrator) masuk ke sistem SIAK AL IKHLASH.",
+      "createdAt": "2026-12-17T14:04:26.028Z"
+    },
+    {
+      "id": "aud-1797516252659-d84615",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "LOGOUT",
+      "entityType": "users",
+      "entityId": "usr-admin-1",
+      "summary": "Ustadz Muhammad Taqiyyuddin, S.Pd. keluar dari sistem.",
+      "createdAt": "2026-12-17T14:04:12.659Z"
+    },
+    {
+      "id": "aud-1797516252516-d2ddac",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "UBAH_PENGATURAN",
+      "entityType": "system_settings",
+      "entityId": "settings",
+      "summary": "Memperbarui pengaturan sistem dan konfigurasi template.",
+      "createdAt": "2026-12-17T14:04:12.516Z"
+    },
+    {
+      "id": "aud-1797516251990-988c83",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "HAPUS_AKUN",
+      "entityType": "users",
+      "entityId": "usr-1797516249192-e832",
+      "summary": "Menghapus akun petugas_uji (Ibu Petugas Teredit · komite).",
+      "createdAt": "2026-12-17T14:04:11.990Z"
+    },
+    {
+      "id": "aud-1797516251816-c0fdd2",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "UBAH_AKUN",
+      "entityType": "users",
+      "entityId": "usr-1797516249192-e832",
+      "summary": "Memperbarui akun petugas_uji (komite).",
+      "beforeValue": "petugas_uji (bendahara, Aktif)",
+      "afterValue": "petugas_uji (komite, Aktif)",
+      "createdAt": "2026-12-17T14:04:11.816Z"
+    },
+    {
+      "id": "aud-1797516249192-9e1323",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "BUAT_AKUN",
+      "entityType": "users",
+      "entityId": "usr-1797516249192-e832",
+      "summary": "Membuat akun petugas_uji dengan peran bendahara.",
+      "createdAt": "2026-12-17T14:04:09.193Z"
+    },
+    {
+      "id": "aud-1797516248856-8c2827",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "HAPUS_AKUN",
+      "entityType": "users",
+      "entityId": "usr-1797516230980-6f56",
+      "summary": "Menghapus akun petugas_uji (Ibu Petugas Uji · bendahara).",
+      "createdAt": "2026-12-17T14:04:08.856Z"
+    },
+    {
+      "id": "aud-1797516247482-b55ca1",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "LOGIN",
+      "entityType": "users",
+      "entityId": "usr-admin-1",
+      "summary": "Ustadz Muhammad Taqiyyuddin, S.Pd. (administrator) masuk ke sistem SIAK AL IKHLASH.",
+      "createdAt": "2026-12-17T14:04:07.482Z"
+    },
+    {
+      "id": "aud-1797516230980-fb69be",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "BUAT_AKUN",
+      "entityType": "users",
+      "entityId": "usr-1797516230980-6f56",
+      "summary": "Membuat akun petugas_uji dengan peran bendahara.",
+      "createdAt": "2026-12-17T14:03:50.980Z"
+    },
+    {
+      "id": "aud-1797516229075-3cc648",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "LOGIN",
+      "entityType": "users",
+      "entityId": "usr-admin-1",
+      "summary": "Ustadz Muhammad Taqiyyuddin, S.Pd. (administrator) masuk ke sistem SIAK AL IKHLASH.",
+      "createdAt": "2026-12-17T14:03:49.076Z"
+    },
+    {
+      "id": "aud-1797516202956-3fa500",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "LOGIN",
+      "entityType": "users",
+      "entityId": "usr-admin-1",
+      "summary": "Ustadz Muhammad Taqiyyuddin, S.Pd. (administrator) masuk ke sistem SIAK AL IKHLASH.",
+      "createdAt": "2026-12-17T14:03:22.956Z"
+    },
+    {
       "id": "aud-1797513288264-557a2d",
       "actorId": "usr-bendahara-1",
       "actorName": "Ibu Siti Aminah, S.E.",
@@ -2961,5 +3095,5 @@
     "receipt": 7
   },
   "internalSessionSecret": "82a8f032ae6266c94dd8f385b2c35159608b81337d9df3ed85796ff5a12016c6",
-  "_blobRevision": 1
+  "_blobRevision": 13
 }

@@ -165,3 +165,132 @@ test('Netlify Function handler works with connectLambda blobs context (edgeURL w
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('Administrator can create, edit, delete users, restore currentUser from /api/state, and toggle demoMode via API', async () => {
+  const memoryBlobs = new Map<string, string>();
+  const server = http.createServer((req, res) => {
+    const key = req.url || '/';
+    if (req.method === 'GET') {
+      const value = memoryBlobs.get(key);
+      if (!value) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json', etag: '"rev1"' });
+      res.end(value);
+      return;
+    }
+    if (req.method === 'PUT') {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        memoryBlobs.set(key, Buffer.concat(chunks).toString('utf8'));
+        res.writeHead(200, { etag: '"rev1"' });
+        res.end();
+      });
+      return;
+    }
+    res.writeHead(405);
+    res.end();
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const edgeUrl = `http://127.0.0.1:${address.port}`;
+  const encodedBlobs = Buffer.from(JSON.stringify({ url: edgeUrl, token: 'test-token' })).toString('base64');
+  const prevBlobsContext = (globalThis as { netlifyBlobsContext?: unknown }).netlifyBlobsContext;
+
+  const invoke = async (method: string, path: string, bodyObj?: unknown, token?: string) => {
+    const res = (await handler(
+      {
+        httpMethod: method,
+        path,
+        headers: {
+          host: 'siak.netlify.app',
+          'content-type': 'application/json',
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          'x-nf-site-id': 'site-crud',
+          'x-nf-deploy-id': 'deploy-crud',
+        },
+        blobs: encodedBlobs,
+        queryStringParameters: {},
+        body: bodyObj !== undefined ? JSON.stringify(bodyObj) : null,
+        isBase64Encoded: false,
+      },
+      {}
+    )) as { statusCode: number; body: string };
+    return { status: res.statusCode, json: JSON.parse(res.body) as Record<string, any> };
+  };
+
+  try {
+    // 1. Login as Administrator
+    const login = await invoke('POST', '/api/auth/login', {
+      role: 'administrator',
+      username: 'admin',
+      password: 'AdminAlIkhlash2026!',
+    });
+    assert.equal(login.status, 200);
+    assert.ok(login.json.token);
+    const adminToken = String(login.json.token);
+
+    // 2. GET /api/state returns currentUser for F5 session restore
+    const stateRes = await invoke('GET', '/api/state', undefined, adminToken);
+    assert.equal(stateRes.status, 200);
+    assert.equal(stateRes.json.currentUser?.username, 'admin');
+    assert.equal(stateRes.json.currentUser?.role, 'administrator');
+
+    // 3. Create new user
+    const created = await invoke(
+      'POST',
+      '/api/users',
+      {
+        username: 'staf_tu',
+        displayName: 'Staf Tata Usaha',
+        email: 'tu@alikhlash.sch.id',
+        role: 'bendahara',
+        password: 'PasswordTU2026!',
+      },
+      adminToken
+    );
+    assert.equal(created.status, 201);
+    assert.equal(created.json.username, 'staf_tu');
+    const createdId = String(created.json.id);
+
+    // 4. Edit user
+    const edited = await invoke(
+      'PUT',
+      `/api/users/${createdId}`,
+      {
+        username: 'staf_tu_baru',
+        displayName: 'Kepala Tata Usaha',
+        email: 'kepalatu@alikhlash.sch.id',
+        role: 'komite',
+        isActive: true,
+      },
+      adminToken
+    );
+    assert.equal(edited.status, 200);
+    assert.equal(edited.json.username, 'staf_tu_baru');
+    assert.equal(edited.json.role, 'komite');
+
+    // 5. Delete user
+    const deleted = await invoke('DELETE', `/api/users/${createdId}`, undefined, adminToken);
+    assert.equal(deleted.status, 200);
+    assert.equal(deleted.json.ok, true);
+
+    // 6. Toggle demoMode OFF and confirm /api/public/school reflects it
+    const settingsRes = await invoke('PUT', '/api/settings', { demoMode: false }, adminToken);
+    assert.equal(settingsRes.status, 200);
+    assert.equal(settingsRes.json.demoMode, false);
+
+    const publicAfter = await invoke('GET', '/api/public/school');
+    assert.equal(publicAfter.status, 200);
+    assert.equal(publicAfter.json.demoMode, false);
+  } finally {
+    (globalThis as { netlifyBlobsContext?: unknown }).netlifyBlobsContext = prevBlobsContext;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+

@@ -261,4 +261,5 @@ export interface AppDatabaseState {
   whatsappLogs: WhatsAppLog[];
   notifications: NotificationItem[];
   settings: SystemSettings;
+  currentUser?: UserAccount;
 }
