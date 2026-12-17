@@ -1,0 +1,363 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() && request.auth.token.email == 'm.taqiyyuddin17@admin.sd.belajar.id';
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userRole() {
+      return userDocExists() ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role : '';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() && (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+          userRole() == 'administrator'
+        )
+      );
+    }
+
+    function isBendahara() {
+      return isSignedIn() && userRole() == 'bendahara';
+    }
+
+    function isStaff() {
+      return isAdmin() || isBendahara();
+    }
+
+    function isKomite() {
+      return isSignedIn() && userRole() == 'komite';
+    }
+
+    function isSiswa() {
+      return isSignedIn() && userRole() == 'siswa';
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'username', 'displayName', 'role', 'isActive', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'username', 'displayName', 'email', 'role', 'studentId', 'isActive', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 64
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && data.role in ['administrator', 'bendahara', 'siswa', 'komite']
+        && (!('studentId' in data) || (data.studentId is string && data.studentId.size() <= 128))
+        && data.isActive is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSchoolProfile(data) {
+      return data.keys().hasAll(['name', 'npsn', 'principalName', 'treasurerName', 'activeAcademicYear', 'activeSemester'])
+        && data.keys().hasOnly(['name', 'npsn', 'nss', 'address', 'village', 'district', 'city', 'province', 'postalCode', 'phone', 'email', 'principalName', 'treasurerName', 'activeAcademicYear', 'activeSemester', 'logoUrl', 'letterheadUrl', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.npsn is string && data.npsn.size() >= 1 && data.npsn.size() <= 32
+        && data.principalName is string && data.principalName.size() >= 1 && data.principalName.size() <= 120
+        && data.treasurerName is string && data.treasurerName.size() >= 1 && data.treasurerName.size() <= 120
+        && data.activeAcademicYear is string && data.activeAcademicYear.size() >= 1 && data.activeAcademicYear.size() <= 32
+        && data.activeSemester in ['Ganjil', 'Genap'];
+    }
+
+    function isValidEmployee(data) {
+      return data.keys().hasAll(['fullName', 'position', 'employmentStatus', 'isActive', 'createdAt'])
+        && data.keys().hasOnly(['nip', 'fullName', 'position', 'address', 'phone', 'employmentStatus', 'notes', 'isActive', 'createdAt', 'updatedAt'])
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 140
+        && data.position is string && data.position.size() >= 1 && data.position.size() <= 100
+        && data.employmentStatus in ['Tetap', 'Kontrak', 'Honorer', 'Nonaktif']
+        && data.isActive is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['nis', 'nisn', 'fullName', 'className', 'academicYear', 'parentWhatsapp', 'status', 'createdAt'])
+        && data.keys().hasOnly(['nis', 'nisn', 'fullName', 'gender', 'birthPlaceDate', 'className', 'entryYear', 'academicYear', 'fatherName', 'motherName', 'guardianName', 'parentWhatsapp', 'address', 'status', 'accountUid', 'createdAt', 'updatedAt'])
+        && data.nis is string && data.nis.size() >= 1 && data.nis.size() <= 32
+        && data.nisn is string && data.nisn.size() >= 1 && data.nisn.size() <= 32
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 140
+        && data.className is string && data.className.size() >= 1 && data.className.size() <= 32
+        && data.academicYear is string && data.academicYear.size() >= 1 && data.academicYear.size() <= 32
+        && data.parentWhatsapp is string && data.parentWhatsapp.size() >= 1 && data.parentWhatsapp.size() <= 32
+        && data.status in ['Aktif', 'Lulus', 'Pindah', 'Nonaktif']
+        && (!('accountUid' in data) || (data.accountUid is string && data.accountUid.size() <= 128))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll(['invoiceNumber', 'studentId', 'category', 'period', 'totalAmount', 'paidAmount', 'remainingAmount', 'dueDate', 'status', 'createdAt'])
+        && data.keys().hasOnly(['invoiceNumber', 'studentId', 'studentUid', 'studentName', 'nisn', 'className', 'category', 'period', 'academicYear', 'semester', 'totalAmount', 'paidAmount', 'remainingAmount', 'dueDate', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 64
+        && data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128
+        && (!('studentUid' in data) || (data.studentUid is string && data.studentUid.size() <= 128))
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 64
+        && data.period is string && data.period.size() >= 1 && data.period.size() <= 64
+        && data.totalAmount is int && data.totalAmount > 0
+        && data.paidAmount is int && data.paidAmount >= 0 && data.paidAmount <= data.totalAmount
+        && data.remainingAmount is int && data.remainingAmount == (data.totalAmount - data.paidAmount)
+        && data.dueDate is string && data.dueDate.size() >= 1 && data.dueDate.size() <= 32
+        && data.status in ['Belum Dibayar', 'Dibayar Sebagian', 'Lunas', 'Terlambat']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidIncomeTx(data) {
+      return data.keys().hasAll(['txNumber', 'txDate', 'category', 'paidAmount', 'paymentMethod', 'officerUid', 'status', 'createdAt'])
+        && data.keys().hasOnly(['txNumber', 'txDate', 'studentId', 'studentUid', 'studentName', 'nisn', 'className', 'invoiceId', 'category', 'period', 'billAmount', 'paidAmount', 'remainingAfter', 'paymentMethod', 'notes', 'officerName', 'officerUid', 'status', 'receiptNumber', 'createdAt', 'updatedAt'])
+        && data.txNumber is string && data.txNumber.size() >= 1 && data.txNumber.size() <= 64
+        && data.txDate is string && data.txDate.size() >= 1 && data.txDate.size() <= 32
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 64
+        && data.paidAmount is int && data.paidAmount > 0
+        && data.paymentMethod in ['Tunai', 'Transfer Bank', 'QRIS', 'Lainnya']
+        && data.officerUid is string && data.officerUid.size() >= 1 && data.officerUid.size() <= 128
+        && data.status in ['Dibayar Sebagian', 'Lunas', 'Dibatalkan']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidExpenseTx(data) {
+      return data.keys().hasAll(['txNumber', 'txDate', 'category', 'recipientName', 'description', 'amount', 'paymentMethod', 'officerUid', 'status', 'createdAt'])
+        && data.keys().hasOnly(['txNumber', 'txDate', 'category', 'recipientName', 'description', 'amount', 'paymentMethod', 'fundingSource', 'proofNote', 'officerName', 'officerUid', 'notes', 'status', 'createdAt', 'updatedAt'])
+        && data.txNumber is string && data.txNumber.size() >= 1 && data.txNumber.size() <= 64
+        && data.txDate is string && data.txDate.size() >= 1 && data.txDate.size() <= 32
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 140
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 300
+        && data.amount is int && data.amount > 0
+        && data.paymentMethod in ['Tunai', 'Transfer Bank', 'QRIS', 'Lainnya']
+        && data.officerUid is string && data.officerUid.size() >= 1 && data.officerUid.size() <= 128
+        && data.status in ['Sah', 'Dibatalkan']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCashAdjustment(data) {
+      return data.keys().hasAll(['adjNumber', 'adjDate', 'type', 'signedAmount', 'reason', 'officerUid', 'createdAt'])
+        && data.keys().hasOnly(['adjNumber', 'adjDate', 'type', 'signedAmount', 'reason', 'notes', 'officerUid', 'officerName', 'approvedByAdmin', 'createdAt'])
+        && data.adjNumber is string && data.adjNumber.size() >= 1 && data.adjNumber.size() <= 64
+        && data.adjDate is string && data.adjDate.size() >= 1 && data.adjDate.size() <= 32
+        && data.type in ['Saldo Awal', 'Koreksi Kas', 'Penambahan Saldo', 'Pengurangan Saldo', 'Kas Opname', 'Penyesuaian Lainnya']
+        && data.signedAmount is int
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 240
+        && data.officerUid is string && data.officerUid.size() >= 1 && data.officerUid.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
+        && data.actorUid is string && data.actorUid == request.auth.uid
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 32
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 120
+        && data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 64
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400
+        && data.createdAt == request.time;
+    }
+
+    function isValidWhatsAppLog(data) {
+      return data.keys().hasAll(['studentId', 'phone', 'messageType', 'channel', 'deliveryStatus', 'sentByUid', 'createdAt'])
+        && data.keys().hasOnly(['studentId', 'studentName', 'phone', 'messageType', 'channel', 'deliveryStatus', 'messagePreview', 'sentByUid', 'createdAt'])
+        && data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128
+        && data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 32
+        && data.messageType in ['Tagihan', 'Pengingat', 'Tunggakan', 'Bukti Pembayaran']
+        && data.channel in ['Click-to-Chat', 'WhatsApp Cloud API']
+        && data.deliveryStatus is string && data.deliveryStatus.size() >= 1 && data.deliveryStatus.size() <= 48
+        && data.sentByUid == request.auth.uid
+        && data.createdAt == request.time;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['targetUid', 'title', 'message', 'isRead', 'createdAt'])
+        && data.keys().hasOnly(['targetUid', 'targetRole', 'title', 'message', 'isRead', 'createdAt'])
+        && data.targetUid is string && data.targetUid.size() >= 1 && data.targetUid.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 400
+        && data.isRead is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSystemSetting(data) {
+      return data.keys().hasAll(['key', 'value', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['key', 'value', 'updatedBy', 'updatedAt'])
+        && data.key is string && data.key.size() >= 1 && data.key.size() <= 64
+        && data.value is string && data.value.size() <= 2000
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
+    // --- Collection Rules ---
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isAdmin() || isOwner(uid));
+      allow list: if isAdmin();
+      allow create, update, delete: if isValidId(uid) && isAdmin();
+    }
+
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin() || isBendahara());
+      allow list: if isAdmin() || isBendahara();
+      allow create: if isValidId(uid) && isSignedIn() && isValidUserAccount(incoming()) && incoming().createdAt == request.time && (
+        isAdmin() ||
+        (isBendahara() && incoming().role == 'siswa') ||
+        (isOwner(uid) && incoming().uid == uid && incoming().role == 'siswa' && incoming().isActive == true)
+      );
+      allow update: if isValidId(uid) && isSignedIn() && isValidUserAccount(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (isBendahara() && existing().role == 'siswa' && incoming().role == 'siswa') ||
+          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) && incoming().updatedAt == request.time)
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    match /school_profile/{profileId} {
+      allow get: if isValidId(profileId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create, update: if isValidId(profileId) && isAdmin() && isValidSchoolProfile(incoming());
+      allow delete: if isValidId(profileId) && isAdmin();
+    }
+
+    match /employees/{employeeId} {
+      allow get: if isValidId(employeeId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(employeeId) && isAdmin() && isValidEmployee(incoming()) && incoming().createdAt == request.time;
+      allow update: if isValidId(employeeId) && isAdmin() && isValidEmployee(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(employeeId) && isAdmin();
+    }
+
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && (
+        isStaff() ||
+        (isSiswa() && existing().accountUid == request.auth.uid)
+      );
+      allow list: if isStaff() || (isSiswa() && resource.data.accountUid == request.auth.uid);
+      allow create: if isValidId(studentId) && isStaff() && isValidStudent(incoming()) && incoming().createdAt == request.time;
+      allow update: if isValidId(studentId) && isStaff() && isValidStudent(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(studentId) && isAdmin();
+    }
+
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && (
+        isStaff() ||
+        isKomite() ||
+        (isSiswa() && existing().studentUid == request.auth.uid)
+      );
+      allow list: if isStaff() || isKomite() || (isSiswa() && resource.data.studentUid == request.auth.uid);
+      allow create: if isValidId(invoiceId) && isStaff() && isValidInvoice(incoming()) && incoming().createdAt == request.time;
+      allow update: if isValidId(invoiceId) && isStaff() && isValidInvoice(incoming())
+        && incoming().studentId == existing().studentId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (existing().status != 'Lunas' && incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'remainingAmount', 'status', 'dueDate', 'updatedAt']))
+        );
+      allow delete: if isValidId(invoiceId) && isAdmin();
+    }
+
+    match /income_transactions/{txId} {
+      allow get: if isValidId(txId) && (
+        isStaff() ||
+        isKomite() ||
+        (isSiswa() && existing().studentUid == request.auth.uid)
+      );
+      allow list: if isStaff() || isKomite() || (isSiswa() && resource.data.studentUid == request.auth.uid);
+      allow create: if isValidId(txId) && isStaff() && isValidIncomeTx(incoming())
+        && incoming().officerUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(txId) && isStaff() && isValidIncomeTx(incoming())
+        && incoming().officerUid == existing().officerUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (existing().status != 'Dibatalkan' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']))
+        );
+      allow delete: if isValidId(txId) && isAdmin();
+    }
+
+    match /expense_transactions/{txId} {
+      allow get: if isValidId(txId) && (isStaff() || isKomite());
+      allow list: if isStaff() || isKomite();
+      allow create: if isValidId(txId) && isStaff() && isValidExpenseTx(incoming())
+        && incoming().officerUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(txId) && isStaff() && isValidExpenseTx(incoming())
+        && incoming().officerUid == existing().officerUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (existing().status != 'Dibatalkan' && incoming().diff(existing()).affectedKeys().hasOnly(['category', 'description', 'proofNote', 'notes', 'status', 'updatedAt']))
+        );
+      allow delete: if isValidId(txId) && isAdmin();
+    }
+
+    match /cash_adjustments/{adjId} {
+      allow get: if isValidId(adjId) && (isStaff() || isKomite());
+      allow list: if isStaff() || isKomite();
+      allow create: if isValidId(adjId) && isStaff() && isValidCashAdjustment(incoming())
+        && incoming().officerUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if isValidId(adjId) && isAdmin();
+    }
+
+    match /audit_logs/{logId} {
+      allow get, list: if isStaff();
+      allow create: if isValidId(logId) && isStaff() && isValidAuditLog(incoming());
+      allow update, delete: if false;
+    }
+
+    match /whatsapp_logs/{logId} {
+      allow get, list: if isStaff();
+      allow create: if isValidId(logId) && isStaff() && isValidWhatsAppLog(incoming());
+      allow update, delete: if false;
+    }
+
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && (isStaff() || existing().targetUid == request.auth.uid);
+      allow list: if isStaff() || (isSignedIn() && resource.data.targetUid == request.auth.uid);
+      allow create: if isValidId(notifId) && isStaff() && isValidNotification(incoming()) && incoming().createdAt == request.time;
+      allow update: if isValidId(notifId) && isValidNotification(incoming())
+        && incoming().targetUid == existing().targetUid
+        && incoming().createdAt == existing().createdAt
+        && (isStaff() || (existing().targetUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['isRead'])));
+      allow delete: if isValidId(notifId) && isAdmin();
+    }
+
+    match /system_settings/{settingId} {
+      allow get, list: if isStaff();
+      allow create, update: if isValidId(settingId) && isAdmin() && isValidSystemSetting(incoming());
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+  }
+}

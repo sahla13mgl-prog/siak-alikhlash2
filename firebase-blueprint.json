@@ -1,0 +1,295 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Akun pengguna SIAK AL IKHLASH dengan kontrol hak akses berbasis peran (RBAC).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 64 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["administrator", "bendahara", "siswa", "komite"], "maxLength": 32 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "role", "isActive", "createdAt"]
+    },
+    "SchoolProfile": {
+      "title": "SchoolProfile",
+      "description": "Identitas resmi SD Islam Tahfizhul Qur'an Al Ikhlash dan konfigurasi kop surat.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 160 },
+        "npsn": { "type": "string", "maxLength": 32 },
+        "nss": { "type": "string", "maxLength": 32 },
+        "address": { "type": "string", "maxLength": 300 },
+        "village": { "type": "string", "maxLength": 100 },
+        "district": { "type": "string", "maxLength": 100 },
+        "city": { "type": "string", "maxLength": 100 },
+        "province": { "type": "string", "maxLength": 100 },
+        "postalCode": { "type": "string", "maxLength": 16 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "email": { "type": "string", "maxLength": 120 },
+        "principalName": { "type": "string", "maxLength": 120 },
+        "treasurerName": { "type": "string", "maxLength": 120 },
+        "activeAcademicYear": { "type": "string", "maxLength": 32 },
+        "activeSemester": { "type": "string", "enum": ["Ganjil", "Genap"], "maxLength": 16 },
+        "logoUrl": { "type": "string", "maxLength": 2000 },
+        "letterheadUrl": { "type": "string", "maxLength": 2000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "npsn", "principalName", "treasurerName", "activeAcademicYear", "activeSemester"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Data pegawai dan tenaga pendidik sekolah.",
+      "type": "object",
+      "properties": {
+        "nip": { "type": "string", "maxLength": 32 },
+        "fullName": { "type": "string", "maxLength": 140 },
+        "position": { "type": "string", "maxLength": 100 },
+        "address": { "type": "string", "maxLength": 260 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "employmentStatus": { "type": "string", "enum": ["Tetap", "Kontrak", "Honorer", "Nonaktif"], "maxLength": 32 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "position", "employmentStatus", "isActive", "createdAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Data Buku Induk siswa beserta identitas wali dan nomor WhatsApp.",
+      "type": "object",
+      "properties": {
+        "nis": { "type": "string", "maxLength": 32 },
+        "nisn": { "type": "string", "maxLength": 32 },
+        "fullName": { "type": "string", "maxLength": 140 },
+        "gender": { "type": "string", "enum": ["L", "P"], "maxLength": 4 },
+        "birthPlaceDate": { "type": "string", "maxLength": 120 },
+        "className": { "type": "string", "maxLength": 32 },
+        "entryYear": { "type": "string", "maxLength": 16 },
+        "academicYear": { "type": "string", "maxLength": 32 },
+        "fatherName": { "type": "string", "maxLength": 120 },
+        "motherName": { "type": "string", "maxLength": 120 },
+        "guardianName": { "type": "string", "maxLength": 120 },
+        "parentWhatsapp": { "type": "string", "maxLength": 32 },
+        "address": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["Aktif", "Lulus", "Pindah", "Nonaktif"], "maxLength": 24 },
+        "accountUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nis", "nisn", "fullName", "className", "academicYear", "parentWhatsapp", "status", "createdAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Tagihan siswa per periode dengan pencegahan duplikasi dan pelacakan pembayaran bertahap.",
+      "type": "object",
+      "properties": {
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 140 },
+        "nisn": { "type": "string", "maxLength": 32 },
+        "className": { "type": "string", "maxLength": 32 },
+        "category": { "type": "string", "maxLength": 64 },
+        "period": { "type": "string", "maxLength": 64 },
+        "academicYear": { "type": "string", "maxLength": 32 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"], "maxLength": 16 },
+        "totalAmount": { "type": "integer" },
+        "paidAmount": { "type": "integer" },
+        "remainingAmount": { "type": "integer" },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["Belum Dibayar", "Dibayar Sebagian", "Lunas", "Terlambat"], "maxLength": 32 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["invoiceNumber", "studentId", "category", "period", "totalAmount", "paidAmount", "remainingAmount", "dueDate", "status", "createdAt"]
+    },
+    "IncomeTransaction": {
+      "title": "IncomeTransaction",
+      "description": "Pencatatan transaksi pemasukan kas sekolah dan alokasi pembayaran tagihan.",
+      "type": "object",
+      "properties": {
+        "txNumber": { "type": "string", "maxLength": 64 },
+        "txDate": { "type": "string", "maxLength": 32 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 140 },
+        "nisn": { "type": "string", "maxLength": 32 },
+        "className": { "type": "string", "maxLength": 32 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 64 },
+        "period": { "type": "string", "maxLength": 64 },
+        "billAmount": { "type": "integer" },
+        "paidAmount": { "type": "integer" },
+        "remainingAfter": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["Tunai", "Transfer Bank", "QRIS", "Lainnya"], "maxLength": 32 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "officerName": { "type": "string", "maxLength": 120 },
+        "officerUid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["Dibayar Sebagian", "Lunas", "Dibatalkan"], "maxLength": 32 },
+        "receiptNumber": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["txNumber", "txDate", "category", "paidAmount", "paymentMethod", "officerUid", "status", "createdAt"]
+    },
+    "ExpenseTransaction": {
+      "title": "ExpenseTransaction",
+      "description": "Pencatatan pengeluaran kas sekolah berdasarkan kategori.",
+      "type": "object",
+      "properties": {
+        "txNumber": { "type": "string", "maxLength": 64 },
+        "txDate": { "type": "string", "maxLength": 32 },
+        "category": { "type": "string", "maxLength": 80 },
+        "recipientName": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 300 },
+        "amount": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["Tunai", "Transfer Bank", "QRIS", "Lainnya"], "maxLength": 32 },
+        "fundingSource": { "type": "string", "maxLength": 80 },
+        "proofNote": { "type": "string", "maxLength": 500 },
+        "officerName": { "type": "string", "maxLength": 120 },
+        "officerUid": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["Sah", "Dibatalkan"], "maxLength": 24 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["txNumber", "txDate", "category", "recipientName", "description", "amount", "paymentMethod", "officerUid", "status", "createdAt"]
+    },
+    "CashAdjustment": {
+      "title": "CashAdjustment",
+      "description": "Penyesuaian kas, saldo awal, dan kas opname dengan audit trail.",
+      "type": "object",
+      "properties": {
+        "adjNumber": { "type": "string", "maxLength": 64 },
+        "adjDate": { "type": "string", "maxLength": 32 },
+        "type": { "type": "string", "enum": ["Saldo Awal", "Koreksi Kas", "Penambahan Saldo", "Pengurangan Saldo", "Kas Opname", "Penyesuaian Lainnya"], "maxLength": 48 },
+        "signedAmount": { "type": "integer" },
+        "reason": { "type": "string", "maxLength": 240 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "officerUid": { "type": "string", "maxLength": 128 },
+        "officerName": { "type": "string", "maxLength": 120 },
+        "approvedByAdmin": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adjNumber", "adjDate", "type", "signedAmount", "reason", "officerUid", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Catatan aktivitas sistem yang tidak dapat diubah atau dihapus oleh bendahara maupun komite.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "maxLength": 32 },
+        "action": { "type": "string", "maxLength": 120 },
+        "entityType": { "type": "string", "maxLength": 64 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "actorRole", "action", "entityType", "summary", "createdAt"]
+    },
+    "WhatsAppLog": {
+      "title": "WhatsAppLog",
+      "description": "Riwayat pengingat penagihan dan bukti pembayaran WhatsApp.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 140 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "messageType": { "type": "string", "enum": ["Tagihan", "Pengingat", "Tunggakan", "Bukti Pembayaran"], "maxLength": 32 },
+        "channel": { "type": "string", "enum": ["Click-to-Chat", "WhatsApp Cloud API"], "maxLength": 32 },
+        "deliveryStatus": { "type": "string", "maxLength": 48 },
+        "messagePreview": { "type": "string", "maxLength": 1000 },
+        "sentByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentId", "phone", "messageType", "channel", "deliveryStatus", "sentByUid", "createdAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Notifikasi tagihan dan pembayaran untuk siswa dan bendahara.",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "targetRole": { "type": "string", "maxLength": 32 },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 400 },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "title", "message", "isRead", "createdAt"]
+    },
+    "SystemSetting": {
+      "title": "SystemSetting",
+      "description": "Konfigurasi kategori, tahun pelajaran, template WhatsApp, dan format penomoran.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "maxLength": 64 },
+        "value": { "type": "string", "maxLength": 2000 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "value", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Dokumen verifikasi hak akses administrator."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Profil pengguna dan peran RBAC."
+    },
+    "/school_profile/{profileId}": {
+      "schema": { "$ref": "#/entities/SchoolProfile" },
+      "description": "Identitas sekolah dan kop surat."
+    },
+    "/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Data pegawai sekolah."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Data Buku Induk siswa."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Tagihan siswa."
+    },
+    "/income_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/IncomeTransaction" },
+      "description": "Transaksi pendapatan sekolah."
+    },
+    "/expense_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/ExpenseTransaction" },
+      "description": "Transaksi pengeluaran sekolah."
+    },
+    "/cash_adjustments/{adjId}": {
+      "schema": { "$ref": "#/entities/CashAdjustment" },
+      "description": "Penyesuaian saldo kas."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Audit log aktivitas sistem."
+    },
+    "/whatsapp_logs/{logId}": {
+      "schema": { "$ref": "#/entities/WhatsAppLog" },
+      "description": "Log pengiriman pesan WhatsApp."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Notifikasi pengguna."
+    },
+    "/system_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSetting" },
+      "description": "Pengaturan sistem."
+    }
+  }
+}

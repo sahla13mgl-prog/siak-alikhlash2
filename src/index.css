@@ -1,0 +1,118 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color: #0F172A;
+    background-color: #F8FAFC;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body[data-print-mode^="receipt"] .app-shell-layout {
+    display: none !important;
+  }
+
+  body[data-print-mode^="receipt"] .receipt-modal-backdrop {
+    position: static !important;
+    inset: auto !important;
+    background: transparent !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+
+  body[data-print-mode^="receipt"] .receipt-modal-card {
+    max-width: none !important;
+    width: auto !important;
+    margin: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+  }
+
+  body[data-print-mode="receipt-thermal-58mm"] .receipt-thermal-stage {
+    padding: 0 !important;
+    margin: 0 !important;
+    background: transparent !important;
+    display: block !important;
+  }
+
+  body[data-print-mode="receipt-thermal-58mm"] #receipt-thermal-print-area {
+    width: 54mm !important;
+    max-width: 54mm !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-family: "Courier New", Courier, ui-monospace, monospace !important;
+    font-size: 10px !important;
+    line-height: 1.3 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body[data-print-mode="report-matrix"] .app-shell-layout {
+    padding-left: 0 !important;
+  }
+
+  body[data-print-mode="report-matrix"] main {
+    padding: 0 !important;
+    max-width: none !important;
+  }
+
+  body[data-print-mode="report-matrix"] .print-hide-on-matrix {
+    display: none !important;
+  }
+
+  body[data-print-mode="report-matrix"] #category-matrix-print-area {
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+  }
+
+  body[data-print-mode="report-matrix"] #category-matrix-print-area table {
+    font-size: 9px !important;
+  }
+
+  body[data-print-mode="report-matrix"] #category-matrix-print-area th,
+  body[data-print-mode="report-matrix"] #category-matrix-print-area td {
+    padding: 4px 6px !important;
+    position: static !important;
+  }
+
+  body[data-print-mode="report-matrix"] #category-matrix-print-area,
+  body[data-print-mode="report-matrix"] #category-matrix-print-area * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+}

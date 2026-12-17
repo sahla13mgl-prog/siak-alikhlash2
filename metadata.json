@@ -1,0 +1,6 @@
+{
+  "name": "SIAK AL IKHLASH",
+  "description": "Sistem Informasi Administrasi Keuangan SD Islam Tahfizhul Qur'an Al Ikhlash — Transparan, Amanah, Tertib, dan Profesional.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
