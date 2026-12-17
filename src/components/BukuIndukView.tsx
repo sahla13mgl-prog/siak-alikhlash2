@@ -21,6 +21,7 @@ import type {
   UserAccount,
 } from '../types';
 import { exportRowsToExcel, parseStudentsExcelFile } from '../utils/exportUtils';
+import { safeReadJson } from '../utils/finance';
 import { fetchGoogleContacts, type GoogleContactPerson } from '../lib/workspaceApi';
 
 interface BukuIndukViewProps {
@@ -155,7 +156,7 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
         },
         body: JSON.stringify(schoolForm),
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menyimpan identitas sekolah.');
       await onRefresh();
       onNotify('success', 'Identitas sekolah & kop surat berhasil diperbarui.');
@@ -239,7 +240,7 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
         },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menyimpan data siswa.');
       setShowStudentForm(false);
       await onRefresh();
@@ -282,7 +283,7 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
         },
         body: JSON.stringify({ rows: mapped }),
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal mengimpor Excel.');
       await onRefresh();
       onNotify(
@@ -339,7 +340,7 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
         },
         body: JSON.stringify(empForm),
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menyimpan data pegawai.');
       setShowEmployeeForm(false);
       await onRefresh();
@@ -385,7 +386,7 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
         },
         body: JSON.stringify({ newPassword }),
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal mereset password.');
       setResetModalUser(null);
       setNewPassword('');
@@ -401,7 +402,7 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
         method: 'PATCH',
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal memperbarui status akun.');
       await onRefresh();
       onNotify(

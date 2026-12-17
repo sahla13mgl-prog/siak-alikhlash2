@@ -18,6 +18,7 @@ import {
   formatRupiah,
   formatTanggalIndonesia,
   getAvailableGradeLevels,
+  safeReadJson,
   type SppYearPackageScope,
 } from '../utils/finance';
 import { StudentSearchSelect } from './StudentSearchSelect';
@@ -204,7 +205,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
             allowDuplicate,
           }),
         });
-        const data = await res.json();
+        const data = await safeReadJson(res);
         if (res.status === 409 && data.duplicate) {
           setDuplicateConflict(data.duplicate);
           onNotify('error', data.error);
@@ -233,7 +234,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
             dueDay: Number(sppDueDay) || 10,
           }),
         });
-        const data = await res.json();
+        const data = await safeReadJson(res);
         if (!res.ok) throw new Error(data.error || 'Gagal menerbitkan tagihan SPP setahun.');
         if (data.createdCount === 0 && data.skippedCount > 0) {
           onNotify(
@@ -271,7 +272,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
             allowDuplicate,
           }),
         });
-        const data = await res.json();
+        const data = await safeReadJson(res);
         if (res.status === 409 && data.duplicate) {
           setDuplicateConflict(data.duplicate);
           onNotify('error', data.error);
@@ -316,7 +317,7 @@ export const BillingView: React.FC<BillingViewProps> = ({
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menghapus tagihan.');
       const deletedNo = deleteTarget.invoiceNumber;
       setDeleteTarget(null);

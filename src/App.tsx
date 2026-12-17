@@ -25,7 +25,7 @@ import type {
   UserAccount,
   UserRole,
 } from './types';
-import { formatRupiah, formatTanggalIndonesia } from './utils/finance';
+import { formatRupiah, formatTanggalIndonesia, safeReadJson } from './utils/finance';
 import {
   getWorkspaceAccessToken,
   signInWithGoogleWorkspace,
@@ -241,7 +241,7 @@ function MainApp() {
   // Load public branding for login screen
   useEffect(() => {
     fetch('/api/public/school')
-      .then((r) => r.json())
+      .then((r) => safeReadJson<{ schoolProfile?: SchoolProfile; demoMode?: boolean }>(r))
       .then((data) => {
         if (data.schoolProfile) setPublicSchool(data.schoolProfile);
         if (typeof data.demoMode === 'boolean') setDemoMode(data.demoMode);
@@ -260,10 +260,10 @@ function MainApp() {
         setAppState(null);
         return;
       }
+      const data = await safeReadJson<AppDatabaseState>(res);
       if (!res.ok) {
         throw new Error('Gagal memuat data aplikasi.');
       }
-      const data = (await res.json()) as AppDatabaseState;
       setAppState(data);
       if (data.schoolProfile) {
         setPublicSchool(data.schoolProfile);
@@ -278,8 +278,8 @@ function MainApp() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ role, username, password }),
     });
-    const data = await res.json();
-    if (!res.ok) {
+    const data = await safeReadJson<{ token?: string; user?: UserAccount; error?: string }>(res);
+    if (!res.ok || !data.token || !data.user) {
       throw new Error(data.error || 'Login gagal.');
     }
     setToken(data.token);
@@ -302,8 +302,8 @@ function MainApp() {
         idToken,
       }),
     });
-    const data = await res.json();
-    if (!res.ok) {
+    const data = await safeReadJson<{ token?: string; user?: UserAccount; error?: string }>(res);
+    if (!res.ok || !data.token || !data.user) {
       throw new Error(data.error || 'Login Google gagal diverifikasi oleh server.');
     }
     setToken(data.token);

@@ -2298,6 +2298,24 @@ export function openExternalUrl(rawUrl: string): boolean {
   }
 }
 
-
-
-
+export async function safeReadJson<T = Record<string, any>>(res: Response): Promise<T> {
+  const raw = await res.text();
+  if (!raw || !raw.trim()) {
+    if (!res.ok) {
+      throw new Error(
+        `Server merespons status ${res.status} tanpa data. Pastikan server backend (/api) aktif berjalan.`
+      );
+    }
+    throw new Error('Server mengembalikan respons kosong yang tidak valid.');
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    if (raw.trim().startsWith('<')) {
+      throw new Error(
+        `Endpoint API mengembalikan halaman HTML (HTTP ${res.status}), bukan JSON. Pastikan server backend (/api) berjalan aktif.`
+      );
+    }
+    throw new Error(`Respons server bukan JSON yang valid (HTTP ${res.status}).`);
+  }
+}

@@ -30,6 +30,7 @@ import {
   normalizeWhatsAppNumber,
   prepareFullAcademicYearSppInvoices,
   resolveSppYearMonth,
+  safeReadJson,
   splitOpenInvoicesByDueStatus,
   validateInvoiceDeletion,
 } from './finance';
@@ -1310,8 +1311,30 @@ test('computeInvoiceStatus transitions accurately on payment reversal and settin
   assert.equal(canPerformAction('bendahara', 'settings', 'export'), false);
 });
 
+test('safeReadJson handles valid JSON, empty responses, and HTML responses cleanly without Unexpected end of JSON input', async () => {
+  const validRes = new Response(JSON.stringify({ ok: true, token: 'abc' }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+  const parsed = await safeReadJson<{ ok: boolean; token: string }>(validRes);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.token, 'abc');
 
+  const emptyErrorRes = new Response('', { status: 404 });
+  await assert.rejects(
+    () => safeReadJson(emptyErrorRes),
+    /Server merespons status 404 tanpa data/
+  );
 
+  const htmlFallbackRes = new Response('<!doctype html><html><body>Not Found</body></html>', {
+    status: 200,
+    headers: { 'Content-Type': 'text/html' },
+  });
+  await assert.rejects(
+    () => safeReadJson(htmlFallbackRes),
+    /mengembalikan halaman HTML/
+  );
+});
 
 
 

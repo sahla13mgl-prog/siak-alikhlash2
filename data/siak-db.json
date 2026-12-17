@@ -1969,6 +1969,28 @@
   ],
   "auditLogs": [
     {
+      "id": "aud-1797513288264-557a2d",
+      "actorId": "usr-bendahara-1",
+      "actorName": "Ibu Siti Aminah, S.E.",
+      "actorRole": "bendahara",
+      "action": "LOGIN",
+      "entityType": "users",
+      "entityId": "usr-bendahara-1",
+      "summary": "Ibu Siti Aminah, S.E. (bendahara) masuk ke sistem SIAK AL IKHLASH.",
+      "createdAt": "2026-12-17T13:14:48.264Z"
+    },
+    {
+      "id": "aud-1797506153121-448838",
+      "actorId": "usr-bendahara-1",
+      "actorName": "Ibu Siti Aminah, S.E.",
+      "actorRole": "bendahara",
+      "action": "LOGIN",
+      "entityType": "users",
+      "entityId": "usr-bendahara-1",
+      "summary": "Ibu Siti Aminah, S.E. (bendahara) masuk ke sistem SIAK AL IKHLASH.",
+      "createdAt": "2026-12-17T11:15:53.121Z"
+    },
+    {
       "id": "aud-1797501220177-15a48d",
       "actorId": "usr-admin-1",
       "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
@@ -2937,5 +2959,6 @@
     "invoice": 49,
     "adjustment": 1,
     "receipt": 7
-  }
+  },
+  "internalSessionSecret": "82a8f032ae6266c94dd8f385b2c35159608b81337d9df3ed85796ff5a12016c6"
 }

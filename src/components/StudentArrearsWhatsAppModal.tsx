@@ -15,6 +15,7 @@ import {
   formatRupiah,
   formatTanggalIndonesia,
   openExternalUrl,
+  safeReadJson,
   type StudentAllArrearsRow,
 } from '../utils/finance';
 import { exportStudentArrearsNoticePdf } from '../utils/exportUtils';
@@ -226,7 +227,7 @@ export const StudentArrearsWhatsAppModal: React.FC<StudentArrearsWhatsAppModalPr
           messagePreview: waMessage,
         }),
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       await onRefresh();
       if (!res.ok) throw new Error(data.error || 'Gagal mengirim via WhatsApp Cloud API.');
       onNotify('success', 'Pesan penagihan berhasil dikirim via WhatsApp Business Cloud API.');

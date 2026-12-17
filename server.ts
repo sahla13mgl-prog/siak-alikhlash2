@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 import {
@@ -24,7 +25,15 @@ import {
   type PermissionResource,
   type SppYearPackageScope,
 } from './src/utils/finance.ts';
-import { getDbSnapshot, replaceDatabaseFromBackup, resetDatabaseToSeed, withStoreTransaction } from './src/server/store.ts';
+import { isServerlessRuntime, normalizeNetlifyApiPath } from './src/server/netlifyUtils.ts';
+import {
+  ensureStoreReady,
+  getDbSnapshot,
+  isNetlifyBlobsConfigured,
+  replaceDatabaseFromBackup,
+  resetDatabaseToSeed,
+  withStoreTransaction,
+} from './src/server/store.ts';
 import { hashPassword, verifyPassword, type PersistedDatabase } from './src/server/seedData.ts';
 import type {
   AppDatabaseState,
@@ -45,8 +54,24 @@ import type {
 
 dotenv.config();
 
-const PORT = 3000;
-const SESSION_SECRET = process.env.SIAK_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const PORT = Number(process.env.PORT) || 3000;
+const RUNTIME_FALLBACK_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+
+function getSessionSecret(): string {
+  const envSecret = process.env.SIAK_SESSION_SECRET?.trim();
+  if (envSecret) {
+    return envSecret;
+  }
+  try {
+    const db = getDbSnapshot();
+    if (db.internalSessionSecret && db.internalSessionSecret.length >= 32) {
+      return db.internalSessionSecret;
+    }
+  } catch {
+    // Store not initialized yet
+  }
+  return RUNTIME_FALLBACK_SESSION_SECRET;
+}
 
 const ai = process.env.GEMINI_API_KEY
   ? new GoogleGenAI({
@@ -82,7 +107,7 @@ function pruneLoginAttempts(nowMs: number): void {
 
 function signSessionToken(payload: SessionPayload): string {
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
   return `${encoded}.${sig}`;
 }
 
@@ -90,7 +115,7 @@ function verifySessionToken(token: string): SessionPayload | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
-  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  const expected = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
   if (sig.length !== expected.length) return null;
   if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
   try {
@@ -324,7 +349,11 @@ function filterStateForRole(db: PersistedDatabase, user: SessionPayload): AppDat
 // Cache embeddings in memory for fast semantic search
 const embeddingCache = new Map<string, { text: string; vector: number[] }>();
 
-async function startServer() {
+let coldStartRecurringChecked = false;
+
+async function ensureRecurringInvoicesSyncedOnce(): Promise<void> {
+  if (coldStartRecurringChecked) return;
+  coldStartRecurringChecked = true;
   const initialSnapshot = getDbSnapshot();
   if ((initialSnapshot.recurringRules || []).some((r) => r.isActive)) {
     const dryCheck = generatePendingInvoicesForRules({
@@ -338,8 +367,22 @@ async function startServer() {
       await withStoreTransaction((db) => syncRecurringInvoicesInDb(db));
     }
   }
+}
 
+export function createApiApp(options?: { isServerless?: boolean }) {
+  const isServerless = options?.isServerless ?? isServerlessRuntime();
   const app = express();
+
+  app.use((req, _res, next) => {
+    if (req.url) {
+      const normalized = normalizeNetlifyApiPath(req.url, isServerless);
+      if (normalized !== req.url) {
+        req.url = normalized;
+      }
+    }
+    next();
+  });
+
   app.use(express.json({ limit: '5mb' }));
 
   // Basic security headers (do not set X-Frame-Options so AI Studio iframe preview works)
@@ -347,6 +390,16 @@ async function startServer() {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     next();
+  });
+
+  app.use('/api', async (_req, _res, next) => {
+    try {
+      await ensureStoreReady({ refreshFromBlobs: isNetlifyBlobsConfigured() });
+      await ensureRecurringInvoicesSyncedOnce();
+      next();
+    } catch (err) {
+      next(err);
+    }
   });
 
   app.get('/api/health', (_req, res) => {
@@ -2856,8 +2909,36 @@ async function startServer() {
     }
   });
 
+  // Ensure unknown /api/* routes and uncaught Express errors always respond with JSON
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
+  });
+
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    if (req.path.startsWith('/api')) {
+      const msg = err instanceof Error ? err.message : 'Terjadi kesalahan pada server API.';
+      res.status(500).json({ error: msg });
+      return;
+    }
+    next(err);
+  });
+
+  return app;
+}
+
+async function startServer() {
+  await ensureStoreReady();
+  await ensureRecurringInvoicesSyncedOnce();
+
+  const app = createApiApp({ isServerless: false });
+
   // Vite middleware in dev, static dist in production
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       plugins: [
         {
@@ -2902,4 +2983,14 @@ async function startServer() {
   });
 }
 
-startServer();
+if (!isServerlessRuntime()) {
+  const entryPath = process.argv[1] ? path.resolve(process.argv[1]) : '';
+  const metaUrl = typeof import.meta !== 'undefined' ? import.meta.url : '';
+  const currentFilePath = metaUrl ? fileURLToPath(metaUrl) : '';
+  const isDirectExecution =
+    Boolean(entryPath && currentFilePath) && entryPath === path.resolve(currentFilePath);
+
+  if (isDirectExecution) {
+    startServer();
+  }
+}

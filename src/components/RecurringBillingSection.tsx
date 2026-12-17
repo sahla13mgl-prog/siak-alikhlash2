@@ -21,6 +21,7 @@ import {
   formatRupiah,
   formatYearMonthToPeriodLabel,
   getAvailableGradeLevels,
+  safeReadJson,
 } from '../utils/finance';
 import { StudentSearchSelect } from './StudentSearchSelect';
 
@@ -180,7 +181,7 @@ export const RecurringBillingSection: React.FC<RecurringBillingSectionProps> = (
             startYearMonth,
           }),
         });
-        const data = await res.json();
+        const data = await safeReadJson(res);
         if (!res.ok) throw new Error(data.error || 'Gagal memperbarui aturan tagihan otomatis.');
         setShowModal(false);
         setEditingRule(null);
@@ -207,7 +208,7 @@ export const RecurringBillingSection: React.FC<RecurringBillingSectionProps> = (
             startYearMonth,
           }),
         });
-        const data = await res.json();
+        const data = await safeReadJson(res);
         if (res.status === 409 && data.duplicateRule) {
           setDuplicateRuleWarning(data.duplicateRule);
           onNotify('error', data.error || 'Aturan tagihan otomatis ganda terdeteksi. Silakan edit aturan yang sudah ada.');
@@ -244,7 +245,7 @@ export const RecurringBillingSection: React.FC<RecurringBillingSectionProps> = (
         },
         body: JSON.stringify({}),
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menyinkronkan tagihan otomatis.');
       await onRefresh();
       if (data.createdCount > 0) {
@@ -270,7 +271,7 @@ export const RecurringBillingSection: React.FC<RecurringBillingSectionProps> = (
         },
         body: JSON.stringify({ isActive: !rule.isActive }),
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal memperbarui status aturan.');
       await onRefresh();
       onNotify(
@@ -293,7 +294,7 @@ export const RecurringBillingSection: React.FC<RecurringBillingSectionProps> = (
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menghapus aturan.');
       setConfirmDeleteId(null);
       await onRefresh();

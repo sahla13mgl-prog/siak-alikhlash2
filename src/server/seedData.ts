@@ -8,6 +8,7 @@ export interface StoredUserRecord extends UserAccount {
 
 export interface PersistedDatabase extends AppDatabaseState {
   storedUsers: StoredUserRecord[];
+  internalSessionSecret?: string;
   sequences: {
     income: number;
     expense: number;

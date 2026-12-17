@@ -28,6 +28,7 @@ import {
   formatRupiah,
   formatTanggalIndonesia,
   getAvailableGradeLevels,
+  safeReadJson,
   type SppYearPackageScope,
   type StudentCategoryLedgerRow,
 } from '../utils/finance';
@@ -274,7 +275,7 @@ export const CategoryLedgerView: React.FC<CategoryLedgerViewProps> = ({
             allowDuplicate,
           }),
         });
-        const data = await res.json();
+        const data = await safeReadJson(res);
         if (res.status === 409 && data.duplicate) {
           setDuplicateConflict(data.duplicate);
           onNotify('error', data.error);
@@ -303,7 +304,7 @@ export const CategoryLedgerView: React.FC<CategoryLedgerViewProps> = ({
             dueDay: Number(sppDueDay) || 10,
           }),
         });
-        const data = await res.json();
+        const data = await safeReadJson(res);
         if (!res.ok) throw new Error(data.error || 'Gagal menerbitkan tagihan SPP setahun.');
 
         if (data.createdCount === 0 && data.skippedCount > 0) {
@@ -343,7 +344,7 @@ export const CategoryLedgerView: React.FC<CategoryLedgerViewProps> = ({
             allowDuplicate,
           }),
         });
-        const data = await res.json();
+        const data = await safeReadJson(res);
         if (res.status === 409 && data.duplicate) {
           setDuplicateConflict(data.duplicate);
           onNotify('error', data.error);
@@ -388,7 +389,7 @@ export const CategoryLedgerView: React.FC<CategoryLedgerViewProps> = ({
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menghapus tagihan.');
       const deletedNo = deleteTarget.invoiceNumber;
       setDeleteTarget(null);

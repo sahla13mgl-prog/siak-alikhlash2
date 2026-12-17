@@ -27,6 +27,7 @@ import {
   isInvoiceDueOrOverdue,
   listAcademicYearSppMonths,
   resolveSppYearMonth,
+  safeReadJson,
   toSafeIntegerRupiah,
   type SppYearPackageScope,
 } from '../utils/finance';
@@ -502,7 +503,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                 : undefined,
             }),
           });
-          const data = await res.json();
+          const data = await safeReadJson(res);
           if (!res.ok) throw new Error(data.error || 'Gagal mencatat pembayaran gabungan.');
           setShowIncomeModal(false);
           onClearPreselectedInvoice();
@@ -544,7 +545,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
             notes: incomeNotes,
           }),
         });
-        const data = await res.json();
+        const data = await safeReadJson(res);
         if (!res.ok) throw new Error(data.error || 'Gagal mencatat pembayaran.');
         setShowIncomeModal(false);
         onClearPreselectedInvoice();
@@ -578,7 +579,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           notes: incomeNotes,
         }),
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal mencatat pendapatan.');
       setShowIncomeModal(false);
       onClearPreselectedInvoice();
@@ -621,7 +622,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           notes: expNotes,
         }),
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal mencatat pengeluaran.');
       setShowExpenseModal(false);
       setExpRecipient('');
@@ -657,7 +658,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           notes: adjNotes,
         }),
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal mencatat penyesuaian kas.');
       setShowAdjModal(false);
       setAdjAmount('');
@@ -689,7 +690,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
         },
         body: JSON.stringify({ reason: reversalReason }),
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal membatalkan transaksi.');
       setReversalTarget(null);
       setReversalReason('');

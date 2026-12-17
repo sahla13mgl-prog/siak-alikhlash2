@@ -20,6 +20,7 @@ import {
   formatRupiah,
   formatTanggalIndonesia,
   openExternalUrl,
+  safeReadJson,
 } from '../utils/finance';
 import { exportFormalReportPdf, exportRowsToExcel } from '../utils/exportUtils';
 import { CategoryInstallmentReport } from './CategoryInstallmentReport';
@@ -441,7 +442,7 @@ export const ReportsAndAuditView: React.FC<ReportsAndAuditViewProps> = ({
           imageMimeType: smartImageMime || undefined,
         }),
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) throw new Error(data.error || 'Pencarian semantik gagal.');
       setSmartResults(data.results || []);
     } catch (err: unknown) {
@@ -475,11 +476,9 @@ export const ReportsAndAuditView: React.FC<ReportsAndAuditViewProps> = ({
       const res = await fetch('/api/admin/backup', {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await safeReadJson(res);
       if (!res.ok) {
-        throw new Error(
-          (data as { error?: string }).error || 'Gagal mengunduh cadangan database JSON.'
-        );
+        throw new Error(data.error || 'Gagal mengunduh cadangan database JSON.');
       }
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -548,7 +547,7 @@ export const ReportsAndAuditView: React.FC<ReportsAndAuditViewProps> = ({
         },
         body: JSON.stringify(newUserForm),
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (!res.ok) throw new Error(data.error || 'Gagal membuat akun.');
       setNewUserForm({ username: '', displayName: '', email: '', role: 'bendahara', password: '' });
       await onRefresh();

@@ -134,6 +134,27 @@ export async function signInWithGoogleWorkspace(): Promise<{
       idToken,
       accessToken: cachedWorkspaceAccessToken,
     };
+  } catch (error: unknown) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code: unknown }).code)
+        : '';
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'domain ini';
+      throw new Error(
+        `Domain "${host}" belum terdaftar di Firebase Authorized Domains. Tambahkan "${host}" pada Firebase Console → Authentication → Settings → Authorized domains (atau login memakai Username & Password).`
+      );
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      throw new Error('Jendela login Google ditutup sebelum selesai.');
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error('Pop-up login Google diblokir browser. Izinkan pop-up lalu coba kembali.');
+    }
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error('Provider Login Google belum diaktifkan di Firebase Authentication Console.');
+    }
+    throw error;
   } finally {
     isSigningIn = false;
   }
