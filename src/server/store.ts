@@ -9,6 +9,7 @@ const BLOBS_STORE_NAME = 'siak-al-ikhlash-db';
 const BLOBS_KEY = 'database';
 
 let dbCache: PersistedDatabase | null = null;
+let hasBlobWriteInContainer = false;
 let writeQueue: Promise<void> = Promise.resolve();
 let initPromise: Promise<PersistedDatabase> | null = null;
 
@@ -37,6 +38,10 @@ function normalizePersistedDb(db: PersistedDatabase): { db: PersistedDatabase; m
   }
   if (!db.internalSessionSecret || db.internalSessionSecret.length < 32) {
     db.internalSessionSecret = crypto.randomBytes(32).toString('hex');
+    mutated = true;
+  }
+  if (typeof db._blobRevision !== 'number' || !Number.isFinite(db._blobRevision)) {
+    db._blobRevision = 1;
     mutated = true;
   }
   return { db, mutated };
@@ -86,31 +91,56 @@ function persistLocalSync(state: PersistedDatabase): void {
 }
 
 async function loadFromNetlifyBlobs(): Promise<PersistedDatabase> {
-  const store = getStore({ name: BLOBS_STORE_NAME, consistency: 'strong' });
+  // Note: connectLambda() only configures `edgeURL` (not `uncachedEdgeURL`), so
+  // we must use default consistency instead of `consistency: 'strong'`.
+  const store = getStore(BLOBS_STORE_NAME);
+  let existing: unknown = null;
   try {
-    const existing = (await store.get(BLOBS_KEY, { type: 'json', consistency: 'strong' })) as unknown;
-    if (isValidPersistedDb(existing)) {
-      const { db, mutated } = normalizePersistedDb(existing);
-      dbCache = db;
-      if (mutated) {
-        await store.setJSON(BLOBS_KEY, db);
-      }
+    existing = await store.get(BLOBS_KEY, { type: 'json' });
+  } catch (err) {
+    if (dbCache) {
+      console.warn('Transient error reading Netlify Blobs; keeping warm cache:', err);
       return dbCache;
     }
-  } catch (err) {
-    console.error('Failed to read Netlify Blobs database, initializing fresh seed:', err);
+    throw err;
+  }
+
+  if (isValidPersistedDb(existing)) {
+    const { db, mutated } = normalizePersistedDb(existing);
+    if (dbCache && (dbCache._blobRevision ?? 0) > (db._blobRevision ?? 0)) {
+      return dbCache;
+    }
+    dbCache = db;
+    if (mutated) {
+      await store.setJSON(BLOBS_KEY, db);
+    }
+    return dbCache;
+  }
+
+  if (existing === null && dbCache && hasBlobWriteInContainer) {
+    return dbCache;
   }
 
   const fresh = normalizePersistedDb(createInitialSeedDatabase()).db;
+  const writeRes = await store.setJSON(BLOBS_KEY, fresh, { onlyIfNew: true });
+  hasBlobWriteInContainer = true;
+  if (!writeRes.modified) {
+    const raced = (await store.get(BLOBS_KEY, { type: 'json' })) as unknown;
+    if (isValidPersistedDb(raced)) {
+      const { db } = normalizePersistedDb(raced);
+      dbCache = db;
+      return dbCache;
+    }
+  }
   dbCache = fresh;
-  await store.setJSON(BLOBS_KEY, fresh);
   return dbCache;
 }
 
 async function persistDatabase(state: PersistedDatabase): Promise<void> {
   if (isNetlifyBlobsConfigured()) {
-    const store = getStore({ name: BLOBS_STORE_NAME, consistency: 'strong' });
+    const store = getStore(BLOBS_STORE_NAME);
     await store.setJSON(BLOBS_KEY, state);
+    hasBlobWriteInContainer = true;
     return;
   }
   persistLocalSync(state);
@@ -149,6 +179,7 @@ export async function withStoreTransaction<T>(
     cloned.settings.whatsappCloudConfigured = Boolean(
       process.env.WHATSAPP_CLOUD_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID
     );
+    cloned._blobRevision = (cloned._blobRevision ?? 1) + 1;
     dbCache = cloned;
     await persistDatabase(cloned);
   });
@@ -162,8 +193,10 @@ export async function withStoreTransaction<T>(
 export function resetDatabaseToSeed(): Promise<PersistedDatabase> {
   return withStoreTransaction((db) => {
     const preservedSecret = db.internalSessionSecret || crypto.randomBytes(32).toString('hex');
+    const nextRevision = (db._blobRevision ?? 1) + 1;
     const fresh = createInitialSeedDatabase();
     fresh.internalSessionSecret = preservedSecret;
+    fresh._blobRevision = nextRevision;
     Object.assign(db, fresh);
     return structuredClone(db);
   });
@@ -172,6 +205,7 @@ export function resetDatabaseToSeed(): Promise<PersistedDatabase> {
 export function replaceDatabaseFromBackup(backup: PersistedDatabase): Promise<void> {
   return withStoreTransaction((db) => {
     const preservedSecret = db.internalSessionSecret;
+    const nextRevision = (db._blobRevision ?? 1) + 1;
     Object.assign(db, backup);
     if (!Array.isArray(db.recurringRules)) {
       db.recurringRules = [];
@@ -179,5 +213,6 @@ export function replaceDatabaseFromBackup(backup: PersistedDatabase): Promise<vo
     if (!db.internalSessionSecret) {
       db.internalSessionSecret = preservedSecret || crypto.randomBytes(32).toString('hex');
     }
+    db._blobRevision = nextRevision;
   });
 }

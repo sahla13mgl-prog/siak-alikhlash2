@@ -1,3 +1,4 @@
+import http from 'node:http';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isServerlessRuntime, normalizeNetlifyApiPath } from './netlifyUtils.ts';
@@ -78,4 +79,89 @@ test('Netlify Function handler serves /api/health, /api/public/school, and JSON 
   assert.equal(notFoundRes.statusCode, 404);
   const notFoundJson = JSON.parse(notFoundRes.body) as { error?: string };
   assert.ok(notFoundJson.error);
+});
+
+test('Netlify Function handler works with connectLambda blobs context (edgeURL without uncachedEdgeURL)', async () => {
+  const memoryBlobs = new Map<string, string>();
+  const server = http.createServer((req, res) => {
+    const key = req.url || '/';
+    if (req.method === 'GET') {
+      const value = memoryBlobs.get(key);
+      if (!value) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json', etag: '"rev1"' });
+      res.end(value);
+      return;
+    }
+    if (req.method === 'PUT') {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        memoryBlobs.set(key, Buffer.concat(chunks).toString('utf8'));
+        res.writeHead(200, { etag: '"rev1"' });
+        res.end();
+      });
+      return;
+    }
+    res.writeHead(405);
+    res.end();
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const edgeUrl = `http://127.0.0.1:${address.port}`;
+  const encodedBlobs = Buffer.from(JSON.stringify({ url: edgeUrl, token: 'test-token' })).toString('base64');
+
+  const prevBlobsContext = (globalThis as { netlifyBlobsContext?: unknown }).netlifyBlobsContext;
+  try {
+    const firstRes = (await handler(
+      {
+        httpMethod: 'GET',
+        path: '/api/public/school',
+        headers: {
+          host: 'siak.netlify.app',
+          'x-nf-site-id': 'site-123',
+          'x-nf-deploy-id': 'deploy-123',
+        },
+        blobs: encodedBlobs,
+        queryStringParameters: {},
+        body: null,
+        isBase64Encoded: false,
+      },
+      {}
+    )) as { statusCode: number; body: string };
+
+    assert.equal(firstRes.statusCode, 200);
+    const firstJson = JSON.parse(firstRes.body) as { schoolProfile?: { name?: string }; error?: string };
+    assert.ok(firstJson.schoolProfile?.name);
+    assert.equal(memoryBlobs.size, 1);
+
+    const secondRes = (await handler(
+      {
+        httpMethod: 'GET',
+        path: '/api/public/school',
+        headers: {
+          host: 'siak.netlify.app',
+          'x-nf-site-id': 'site-123',
+          'x-nf-deploy-id': 'deploy-123',
+        },
+        blobs: encodedBlobs,
+        queryStringParameters: {},
+        body: null,
+        isBase64Encoded: false,
+      },
+      {}
+    )) as { statusCode: number; body: string };
+
+    assert.equal(secondRes.statusCode, 200);
+    const secondJson = JSON.parse(secondRes.body) as { schoolProfile?: { name?: string } };
+    assert.ok(secondJson.schoolProfile?.name);
+  } finally {
+    (globalThis as { netlifyBlobsContext?: unknown }).netlifyBlobsContext = prevBlobsContext;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
