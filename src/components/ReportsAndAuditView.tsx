@@ -11,6 +11,7 @@ import {
   FolderOpen,
   Search,
   Sparkles,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -82,6 +83,8 @@ export const ReportsAndAuditView: React.FC<ReportsAndAuditViewProps> = ({
   const [confirmWorkspaceAction, setConfirmWorkspaceAction] = useState<{
     title: string;
     description: string;
+    destructive?: boolean;
+    confirmLabel?: string;
     onConfirm: () => Promise<void>;
   } | null>(null);
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
@@ -420,6 +423,31 @@ export const ReportsAndAuditView: React.FC<ReportsAndAuditViewProps> = ({
     });
   };
 
+  const handleClearFinancialReports = () => {
+    setConfirmWorkspaceAction({
+      title: 'Bersihkan Seluruh Data Laporan Keuangan?',
+      description: `Tindakan khusus Administrator ini akan menghapus permanen seluruh data transaksi pada Laporan Keuangan (${state.invoices.length} tagihan, ${state.incomeTransactions.length} pemasukan, ${state.expenseTransactions.length} pengeluaran, dan ${state.cashAdjustments.length} penyesuaian kas). Data Siswa, Pegawai, dan Akun tetap aman.`,
+      destructive: true,
+      confirmLabel: 'Ya, Bersihkan Laporan Keuangan',
+      onConfirm: async () => {
+        const res = await fetch('/api/admin/clear-data', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ scope: 'reports' }),
+        });
+        const data = await safeReadJson<{ ok?: boolean; error?: string }>(res);
+        if (!res.ok) {
+          throw new Error(data.error || 'Gagal membersihkan data laporan keuangan.');
+        }
+        await onRefresh();
+        onNotify('success', 'Seluruh data laporan keuangan berhasil dibersihkan.');
+      },
+    });
+  };
+
   const handleSmartSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     setSearchingSmart(true);
@@ -610,9 +638,15 @@ export const ReportsAndAuditView: React.FC<ReportsAndAuditViewProps> = ({
                 setWorkspaceBusy(false);
               }
             }}
-            className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+            className={`rounded-lg px-4 py-2 text-xs font-semibold text-white disabled:opacity-60 ${
+              confirmWorkspaceAction.destructive
+                ? 'bg-red-600 hover:bg-red-700'
+                : 'bg-emerald-700 hover:bg-emerald-800'
+            }`}
           >
-            {workspaceBusy ? 'Memproses...' : 'Ya, Lanjutkan'}
+            {workspaceBusy
+              ? 'Memproses...'
+              : confirmWorkspaceAction.confirmLabel || 'Ya, Lanjutkan'}
           </button>
         </div>
       </div>
@@ -632,42 +666,54 @@ export const ReportsAndAuditView: React.FC<ReportsAndAuditViewProps> = ({
               cetak dan unduh.
             </p>
           </div>
-          {!isMatrixCategoryReport && (
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {!isMatrixCategoryReport && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  Unduh PDF A4
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadExcel}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Unduh Excel (.xlsx)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportGoogleSheets}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  Ekspor Google Sheets
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportGoogleDocs}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-emerald-700" />
+                  Buat Google Docs
+                </button>
+              </>
+            )}
+            {isAdmin && (
               <button
                 type="button"
-                onClick={handleDownloadPdf}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
+                onClick={handleClearFinancialReports}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 whitespace-nowrap"
               >
-                <FileText className="w-3.5 h-3.5" />
-                Unduh PDF A4
+                <Trash2 className="w-3.5 h-3.5" />
+                Bersihkan Laporan Keuangan
               </button>
-              <button
-                type="button"
-                onClick={handleDownloadExcel}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Unduh Excel (.xlsx)
-              </button>
-              <button
-                type="button"
-                onClick={handleExportGoogleSheets}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                Ekspor Google Sheets
-              </button>
-              <button
-                type="button"
-                onClick={handleExportGoogleDocs}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-              >
-                <BookOpen className="w-3.5 h-3.5 text-emerald-700" />
-                Buat Google Docs
-              </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         {/* Quick Report Type Selector + Standard Period Filters */}
@@ -989,8 +1035,19 @@ export const ReportsAndAuditView: React.FC<ReportsAndAuditViewProps> = ({
     );
   }
 
-  // SECTION: AUDIT LOGS
+  // SECTION: AUDIT LOGS (Administrator Only)
   if (section === 'audit') {
+    if (!isAdmin) {
+      return (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-800">
+          <h2 className="text-base font-bold text-red-900">Akses Audit Log Terbatas</h2>
+          <p className="mt-1">
+            Halaman Riwayat &amp; Audit Log hanya dapat diakses oleh Administrator Sekolah.
+          </p>
+        </div>
+      );
+    }
+
     const q = auditSearch.trim().toLowerCase();
     const logs = state.auditLogs.filter(
       (a) =>

@@ -6,6 +6,7 @@ import type {
   Invoice,
   InvoiceStatus,
   NotificationItem,
+  PaymentMethod,
   RecurringBillingRule,
   Student,
   UserRole,
@@ -380,7 +381,7 @@ export function canPerformAction(
       return action === 'read';
     }
     if (resource === 'audit_logs') {
-      return action === 'read' || action === 'export';
+      return false;
     }
     if (resource === 'school_profile') {
       return action === 'read';
@@ -2568,4 +2569,411 @@ export function mutateStringMasterList(params: {
     items: current.filter((_, i) => i !== idx),
   };
 }
+
+const VALID_PAYMENT_METHODS: PaymentMethod[] = ['Tunai', 'Transfer Bank', 'QRIS', 'Lainnya'];
+
+function isValidPaymentMethod(value: unknown): value is PaymentMethod {
+  return typeof value === 'string' && VALID_PAYMENT_METHODS.includes(value as PaymentMethod);
+}
+
+export function applyIncomeTransactionEdit(params: {
+  transaction: IncomeTransaction;
+  allIncomeTransactions?: IncomeTransaction[];
+  linkedInvoice?: Invoice;
+  updates: {
+    txDate?: string;
+    paidAmount?: number;
+    paymentMethod?: PaymentMethod;
+    category?: string;
+    period?: string;
+    notes?: string;
+  };
+  referenceDateIso?: string;
+  nowIso?: string;
+}): {
+  updatedTransaction: IncomeTransaction;
+  updatedInvoice?: Invoice;
+  previousPaidAmount: number;
+} {
+  const {
+    transaction,
+    linkedInvoice,
+    updates,
+    referenceDateIso,
+    nowIso = new Date().toISOString(),
+  } = params;
+
+  const nextDate =
+    updates.txDate !== undefined ? String(updates.txDate).trim() : transaction.txDate;
+  if (!nextDate) {
+    throw new Error('Tanggal transaksi wajib diisi.');
+  }
+
+  const nextMethod = updates.paymentMethod ?? transaction.paymentMethod;
+  if (!isValidPaymentMethod(nextMethod)) {
+    throw new Error('Metode pembayaran tidak valid.');
+  }
+
+  const nextNotes = updates.notes !== undefined ? String(updates.notes).trim() : transaction.notes;
+
+  if (transaction.status === 'Dibatalkan') {
+    if (
+      updates.paidAmount !== undefined &&
+      toSafeIntegerRupiah(updates.paidAmount) !== transaction.paidAmount
+    ) {
+      throw new Error('Transaksi yang sudah dibatalkan tidak dapat diubah nominal pembayarannya.');
+    }
+    const nextCategory = !transaction.invoiceId && updates.category !== undefined
+      ? String(updates.category).trim() || transaction.category
+      : transaction.category;
+    const nextPeriod = !transaction.invoiceId && updates.period !== undefined
+      ? String(updates.period).trim() || transaction.period
+      : transaction.period;
+
+    return {
+      previousPaidAmount: transaction.paidAmount,
+      updatedTransaction: {
+        ...transaction,
+        txDate: nextDate,
+        paymentMethod: nextMethod,
+        category: nextCategory,
+        period: nextPeriod,
+        notes: nextNotes,
+      },
+    };
+  }
+
+  const nextPaid =
+    updates.paidAmount !== undefined
+      ? toSafeIntegerRupiah(updates.paidAmount)
+      : transaction.paidAmount;
+  if (nextPaid <= 0) {
+    throw new Error('Nominal pembayaran harus lebih dari Rp0.');
+  }
+
+  if (linkedInvoice) {
+    const paidBeforeThisTx = Math.max(
+      0,
+      toSafeIntegerRupiah(linkedInvoice.paidAmount) - toSafeIntegerRupiah(transaction.paidAmount)
+    );
+    const totalBill = toSafeIntegerRupiah(linkedInvoice.totalAmount);
+    const nextInvoicePaid = paidBeforeThisTx + nextPaid;
+    if (nextInvoicePaid > totalBill) {
+      const maxAllowed = Math.max(0, totalBill - paidBeforeThisTx);
+      throw new Error(
+        `Nominal baru (${formatRupiah(nextPaid)}) melebihi sisa batas tagihan (${formatRupiah(maxAllowed)}).`
+      );
+    }
+
+    const nextRemaining = Math.max(0, totalBill - nextInvoicePaid);
+    const refDate = referenceDateIso || nowIso.slice(0, 10);
+    const nextInvoiceStatus = computeInvoiceStatus(
+      totalBill,
+      nextInvoicePaid,
+      linkedInvoice.dueDate,
+      refDate
+    );
+    const updatedInvoice: Invoice = {
+      ...linkedInvoice,
+      paidAmount: nextInvoicePaid,
+      remainingAmount: nextRemaining,
+      status: nextInvoiceStatus,
+      updatedAt: nowIso,
+    };
+
+    const updatedTransaction: IncomeTransaction = {
+      ...transaction,
+      txDate: nextDate,
+      paidAmount: nextPaid,
+      remainingAfter: nextRemaining,
+      paymentMethod: nextMethod,
+      notes: nextNotes,
+      status: nextRemaining === 0 ? 'Lunas' : 'Dibayar Sebagian',
+    };
+
+    return {
+      previousPaidAmount: transaction.paidAmount,
+      updatedTransaction,
+      updatedInvoice,
+    };
+  }
+
+  const nextCategory =
+    updates.category !== undefined ? String(updates.category).trim() : transaction.category;
+  const nextPeriod =
+    updates.period !== undefined ? String(updates.period).trim() : transaction.period;
+  if (!nextCategory) {
+    throw new Error('Kategori pendapatan wajib diisi.');
+  }
+  if (!nextPeriod) {
+    throw new Error('Periode pendapatan wajib diisi.');
+  }
+
+  return {
+    previousPaidAmount: transaction.paidAmount,
+    updatedTransaction: {
+      ...transaction,
+      txDate: nextDate,
+      category: nextCategory,
+      period: nextPeriod,
+      billAmount: transaction.invoiceId ? transaction.billAmount : nextPaid,
+      paidAmount: nextPaid,
+      remainingAfter: transaction.invoiceId ? transaction.remainingAfter : 0,
+      paymentMethod: nextMethod,
+      notes: nextNotes,
+      status: transaction.invoiceId ? transaction.status : 'Lunas',
+    },
+  };
+}
+
+export function applyIncomeTransactionDeletion(params: {
+  targetId: string;
+  incomeTransactions: IncomeTransaction[];
+  invoices: Invoice[];
+  referenceDateIso?: string;
+  nowIso?: string;
+}): {
+  deletedTransaction: IncomeTransaction;
+  incomeTransactions: IncomeTransaction[];
+  invoices: Invoice[];
+  updatedInvoice?: Invoice;
+} {
+  const {
+    targetId,
+    incomeTransactions,
+    invoices,
+    referenceDateIso,
+    nowIso = new Date().toISOString(),
+  } = params;
+
+  const target = incomeTransactions.find((tx) => tx.id === targetId);
+  if (!target) {
+    throw new Error('Transaksi pendapatan tidak ditemukan.');
+  }
+
+  const nextIncomes = incomeTransactions.filter((tx) => tx.id !== targetId);
+  let updatedInvoice: Invoice | undefined;
+
+  const nextInvoices = invoices.map((inv) => {
+    if (!target.invoiceId || target.status === 'Dibatalkan' || inv.id !== target.invoiceId) {
+      return inv;
+    }
+    const nextPaid = Math.max(
+      0,
+      toSafeIntegerRupiah(inv.paidAmount) - toSafeIntegerRupiah(target.paidAmount)
+    );
+    const totalBill = toSafeIntegerRupiah(inv.totalAmount);
+    const nextRemaining = Math.max(0, totalBill - nextPaid);
+    const nextStatus = computeInvoiceStatus(
+      totalBill,
+      nextPaid,
+      inv.dueDate,
+      referenceDateIso || nowIso.slice(0, 10)
+    );
+    updatedInvoice = {
+      ...inv,
+      paidAmount: nextPaid,
+      remainingAmount: nextRemaining,
+      status: nextStatus,
+      updatedAt: nowIso,
+    };
+    return updatedInvoice;
+  });
+
+  return {
+    deletedTransaction: target,
+    incomeTransactions: nextIncomes,
+    invoices: nextInvoices,
+    updatedInvoice,
+  };
+}
+
+export function applyExpenseTransactionEdit(params: {
+  expense: ExpenseTransaction;
+  updates: {
+    txDate?: string;
+    category?: string;
+    recipientName?: string;
+    description?: string;
+    amount?: number;
+    paymentMethod?: PaymentMethod;
+    fundingSource?: string;
+    proofImage?: string | null;
+    notes?: string;
+  };
+}): ExpenseTransaction {
+  const { expense, updates } = params;
+
+  const nextDate = updates.txDate !== undefined ? String(updates.txDate).trim() : expense.txDate;
+  const nextCategory =
+    updates.category !== undefined ? String(updates.category).trim() : expense.category;
+  const nextRecipient =
+    updates.recipientName !== undefined
+      ? String(updates.recipientName).trim()
+      : expense.recipientName;
+  const nextDesc =
+    updates.description !== undefined ? String(updates.description).trim() : expense.description;
+  const nextMethod = updates.paymentMethod ?? expense.paymentMethod;
+  const nextFunding =
+    updates.fundingSource !== undefined
+      ? String(updates.fundingSource).trim() || expense.fundingSource
+      : expense.fundingSource;
+  const nextNotes = updates.notes !== undefined ? String(updates.notes).trim() : expense.notes;
+
+  if (!nextDate || !nextCategory || !nextRecipient || !nextDesc) {
+    throw new Error('Tanggal, kategori, nama penerima, dan uraian pengeluaran wajib diisi.');
+  }
+  if (!isValidPaymentMethod(nextMethod)) {
+    throw new Error('Metode pembayaran pengeluaran tidak valid.');
+  }
+
+  let nextAmount = expense.amount;
+  if (updates.amount !== undefined) {
+    const parsed = toSafeIntegerRupiah(updates.amount);
+    if (expense.status === 'Dibatalkan' && parsed !== expense.amount) {
+      throw new Error('Pengeluaran yang sudah dibatalkan tidak dapat diubah nominalnya.');
+    }
+    if (parsed <= 0) {
+      throw new Error('Nominal pengeluaran harus lebih dari Rp0.');
+    }
+    nextAmount = parsed;
+  }
+
+  let nextProof = expense.proofImage;
+  if (updates.proofImage === null || updates.proofImage === '') {
+    nextProof = undefined;
+  } else if (typeof updates.proofImage === 'string' && updates.proofImage.trim()) {
+    nextProof = updates.proofImage;
+  }
+
+  return {
+    ...expense,
+    txDate: nextDate,
+    category: nextCategory,
+    recipientName: nextRecipient,
+    description: nextDesc,
+    amount: nextAmount,
+    paymentMethod: nextMethod,
+    fundingSource: nextFunding,
+    proofImage: nextProof,
+    notes: nextNotes,
+  };
+}
+
+export type FinancialClearScope = 'invoices' | 'income' | 'expense' | 'reports';
+
+export function clearFinancialCollections(params: {
+  scope: FinancialClearScope;
+  invoices: Invoice[];
+  recurringRules: RecurringBillingRule[];
+  incomeTransactions: IncomeTransaction[];
+  expenseTransactions: ExpenseTransaction[];
+  cashAdjustments: CashAdjustment[];
+  referenceDateIso?: string;
+  nowIso?: string;
+}): {
+  invoices: Invoice[];
+  recurringRules: RecurringBillingRule[];
+  incomeTransactions: IncomeTransaction[];
+  expenseTransactions: ExpenseTransaction[];
+  cashAdjustments: CashAdjustment[];
+  clearedCounts: {
+    invoices: number;
+    recurringRules: number;
+    incomeTransactions: number;
+    expenseTransactions: number;
+    cashAdjustments: number;
+  };
+} {
+  const {
+    scope,
+    invoices,
+    recurringRules,
+    incomeTransactions,
+    expenseTransactions,
+    cashAdjustments,
+    referenceDateIso,
+    nowIso = new Date().toISOString(),
+  } = params;
+  const refDate = referenceDateIso || nowIso.slice(0, 10);
+
+  if (scope === 'invoices') {
+    return {
+      invoices: [],
+      recurringRules: [],
+      incomeTransactions: incomeTransactions.map((tx) =>
+        tx.invoiceId ? { ...tx, invoiceId: undefined } : tx
+      ),
+      expenseTransactions,
+      cashAdjustments,
+      clearedCounts: {
+        invoices: invoices.length,
+        recurringRules: recurringRules.length,
+        incomeTransactions: 0,
+        expenseTransactions: 0,
+        cashAdjustments: 0,
+      },
+    };
+  }
+
+  if (scope === 'income') {
+    return {
+      invoices: invoices.map((inv) => {
+        const total = toSafeIntegerRupiah(inv.totalAmount);
+        return {
+          ...inv,
+          paidAmount: 0,
+          remainingAmount: total,
+          status: computeInvoiceStatus(total, 0, inv.dueDate, refDate),
+          updatedAt: nowIso,
+        };
+      }),
+      recurringRules,
+      incomeTransactions: [],
+      expenseTransactions,
+      cashAdjustments,
+      clearedCounts: {
+        invoices: 0,
+        recurringRules: 0,
+        incomeTransactions: incomeTransactions.length,
+        expenseTransactions: 0,
+        cashAdjustments: 0,
+      },
+    };
+  }
+
+  if (scope === 'expense') {
+    return {
+      invoices,
+      recurringRules,
+      incomeTransactions,
+      expenseTransactions: [],
+      cashAdjustments,
+      clearedCounts: {
+        invoices: 0,
+        recurringRules: 0,
+        incomeTransactions: 0,
+        expenseTransactions: expenseTransactions.length,
+        cashAdjustments: 0,
+      },
+    };
+  }
+
+  // scope === 'reports': clear all financial statements/records cleanly
+  return {
+    invoices: [],
+    recurringRules: [],
+    incomeTransactions: [],
+    expenseTransactions: [],
+    cashAdjustments: [],
+    clearedCounts: {
+      invoices: invoices.length,
+      recurringRules: recurringRules.length,
+      incomeTransactions: incomeTransactions.length,
+      expenseTransactions: expenseTransactions.length,
+      cashAdjustments: cashAdjustments.length,
+    },
+  };
+}
+
 

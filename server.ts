@@ -6,10 +6,14 @@ import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 import {
   applyBatchPaymentsToInvoices,
+  applyExpenseTransactionEdit,
+  applyIncomeTransactionDeletion,
+  applyIncomeTransactionEdit,
   applyInvoiceEdits,
   applyPartialPaymentToInvoice,
   buildWhatsAppClickToChatUrl,
   canPerformAction,
+  clearFinancialCollections,
   computeCosineSimilarity,
   computeInvoiceStatus,
   dedupeCleanStringList,
@@ -25,6 +29,7 @@ import {
   validateStudentDeletion,
   validateUserAccountPayload,
   validateUserDeleteOrDemote,
+  type FinancialClearScope,
   type PermissionAction,
   type PermissionResource,
   type SppYearPackageScope,
@@ -54,6 +59,7 @@ import type {
   IncomeTransaction,
   Invoice,
   NotificationItem,
+  PaymentMethod,
   RecurringBillingRule,
   Student,
   UserAccount,
@@ -330,7 +336,7 @@ function filterStateForRole(db: PersistedDatabase, user: SessionPayload): AppDat
       incomeTransactions: db.incomeTransactions,
       expenseTransactions: db.expenseTransactions,
       cashAdjustments: db.cashAdjustments,
-      auditLogs: db.auditLogs,
+      auditLogs: [],
       whatsappLogs: db.whatsappLogs,
       notifications: db.notifications.filter((n) => n.targetRole === 'bendahara' || n.targetRole === 'all'),
       settings: db.settings,
@@ -2336,6 +2342,129 @@ export function createApiApp(options?: { isServerless?: boolean }) {
     }
   );
 
+  // Edit Income Transaction (Admin & Bendahara)
+  app.put(
+    '/api/income/:id',
+    requireAuth,
+    requirePermission('income', 'write'),
+    async (req: AuthenticatedRequest, res) => {
+      const { id } = req.params;
+      const { txDate, paidAmount, paymentMethod, category, period, notes } = req.body as {
+        txDate?: string;
+        paidAmount?: number;
+        paymentMethod?: PaymentMethod;
+        category?: string;
+        period?: string;
+        notes?: string;
+      };
+
+      try {
+        const outcome = await withStoreTransaction((db) => {
+          const idx = db.incomeTransactions.findIndex((t) => t.id === id);
+          if (idx === -1) return { status: 404 as const };
+          const prev = db.incomeTransactions[idx];
+          const linkedIdx = prev.invoiceId
+            ? db.invoices.findIndex((inv) => inv.id === prev.invoiceId)
+            : -1;
+          const linkedInvoice = linkedIdx !== -1 ? db.invoices[linkedIdx] : undefined;
+
+          const edited = applyIncomeTransactionEdit({
+            transaction: prev,
+            allIncomeTransactions: db.incomeTransactions,
+            linkedInvoice,
+            updates: { txDate, paidAmount, paymentMethod, category, period, notes },
+          });
+
+          db.incomeTransactions[idx] = edited.updatedTransaction;
+          if (edited.updatedInvoice && linkedIdx !== -1) {
+            db.invoices[linkedIdx] = edited.updatedInvoice;
+          }
+
+          appendAudit(
+            db,
+            req.authUser!,
+            'UBAH_PENDAPATAN',
+            'income_transactions',
+            id,
+            `Mengubah transaksi pendapatan ${prev.txNumber} (${edited.updatedTransaction.studentName || 'Umum'} - ${edited.updatedTransaction.category}).`,
+            `${prev.txDate} | ${formatRupiah(prev.paidAmount)} | ${prev.paymentMethod}`,
+            `${edited.updatedTransaction.txDate} | ${formatRupiah(edited.updatedTransaction.paidAmount)} | ${edited.updatedTransaction.paymentMethod}`
+          );
+
+          return {
+            status: 200 as const,
+            transaction: edited.updatedTransaction,
+            updatedInvoice: edited.updatedInvoice,
+          };
+        });
+
+        if (outcome.status === 404) {
+          res.status(404).json({ error: 'Transaksi pendapatan tidak ditemukan.' });
+          return;
+        }
+        res.json({
+          transaction: outcome.transaction,
+          updatedInvoice: outcome.updatedInvoice,
+        });
+      } catch (err: unknown) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Gagal memperbarui transaksi pendapatan.',
+        });
+      }
+    }
+  );
+
+  // Delete Income Transaction (Admin & Bendahara)
+  app.delete(
+    '/api/income/:id',
+    requireAuth,
+    requirePermission('income', 'delete'),
+    async (req: AuthenticatedRequest, res) => {
+      const { id } = req.params;
+      try {
+        const outcome = await withStoreTransaction((db) => {
+          const exists = db.incomeTransactions.some((t) => t.id === id);
+          if (!exists) return null;
+
+          const deleted = applyIncomeTransactionDeletion({
+            targetId: id,
+            incomeTransactions: db.incomeTransactions,
+            invoices: db.invoices,
+          });
+          db.incomeTransactions = deleted.incomeTransactions;
+          db.invoices = deleted.invoices;
+
+          appendAudit(
+            db,
+            req.authUser!,
+            'HAPUS_PENDAPATAN',
+            'income_transactions',
+            id,
+            `Menghapus transaksi pendapatan ${deleted.deletedTransaction.txNumber} (${deleted.deletedTransaction.studentName || 'Umum'} - ${deleted.deletedTransaction.category}) senilai ${formatRupiah(deleted.deletedTransaction.paidAmount)}.`,
+            formatRupiah(deleted.deletedTransaction.paidAmount),
+            'Dihapus permanen'
+          );
+
+          return {
+            ok: true,
+            id,
+            updatedInvoice: deleted.updatedInvoice,
+          };
+        });
+
+        if (!outcome) {
+          res.status(404).json({ error: 'Transaksi pendapatan tidak ditemukan.' });
+          return;
+        }
+        res.json(outcome);
+      } catch (err: unknown) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Gagal menghapus transaksi pendapatan.',
+        });
+      }
+    }
+  );
+
   // Expenses CRUD & Reversal
   app.post(
     '/api/expenses',
@@ -2438,6 +2567,113 @@ export function createApiApp(options?: { isServerless?: boolean }) {
       } catch (err: unknown) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal membatalkan pengeluaran.' });
       }
+    }
+  );
+
+  // Edit Expense Transaction (Admin & Bendahara)
+  app.put(
+    '/api/expenses/:id',
+    requireAuth,
+    requirePermission('expense', 'write'),
+    async (req: AuthenticatedRequest, res) => {
+      const { id } = req.params;
+      const {
+        txDate,
+        category,
+        recipientName,
+        description,
+        amount,
+        paymentMethod,
+        fundingSource,
+        proofImage,
+        notes,
+      } = req.body as {
+        txDate?: string;
+        category?: string;
+        recipientName?: string;
+        description?: string;
+        amount?: number;
+        paymentMethod?: PaymentMethod;
+        fundingSource?: string;
+        proofImage?: string | null;
+        notes?: string;
+      };
+
+      try {
+        const updated = await withStoreTransaction((db) => {
+          const idx = db.expenseTransactions.findIndex((t) => t.id === id);
+          if (idx === -1) return null;
+          const prev = db.expenseTransactions[idx];
+          const nextExp = applyExpenseTransactionEdit({
+            expense: prev,
+            updates: {
+              txDate,
+              category,
+              recipientName,
+              description,
+              amount,
+              paymentMethod,
+              fundingSource,
+              proofImage,
+              notes,
+            },
+          });
+          db.expenseTransactions[idx] = nextExp;
+
+          appendAudit(
+            db,
+            req.authUser!,
+            'UBAH_PENGELUARAN',
+            'expense_transactions',
+            id,
+            `Mengubah transaksi pengeluaran ${prev.txNumber} (${nextExp.category} - ${nextExp.recipientName}).`,
+            `${prev.txDate} | ${formatRupiah(prev.amount)} | ${prev.description}`,
+            `${nextExp.txDate} | ${formatRupiah(nextExp.amount)} | ${nextExp.description}`
+          );
+          return nextExp;
+        });
+
+        if (!updated) {
+          res.status(404).json({ error: 'Transaksi pengeluaran tidak ditemukan.' });
+          return;
+        }
+        res.json(updated);
+      } catch (err: unknown) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Gagal memperbarui transaksi pengeluaran.',
+        });
+      }
+    }
+  );
+
+  // Delete Expense Transaction (Admin & Bendahara)
+  app.delete(
+    '/api/expenses/:id',
+    requireAuth,
+    requirePermission('expense', 'delete'),
+    async (req: AuthenticatedRequest, res) => {
+      const { id } = req.params;
+      const deleted = await withStoreTransaction((db) => {
+        const idx = db.expenseTransactions.findIndex((t) => t.id === id);
+        if (idx === -1) return null;
+        const [removed] = db.expenseTransactions.splice(idx, 1);
+        appendAudit(
+          db,
+          req.authUser!,
+          'HAPUS_PENGELUARAN',
+          'expense_transactions',
+          id,
+          `Menghapus pengeluaran ${removed.txNumber} (${removed.category} - ${removed.recipientName}) senilai ${formatRupiah(removed.amount)}.`,
+          formatRupiah(removed.amount),
+          'Dihapus permanen'
+        );
+        return removed;
+      });
+      if (!deleted) {
+        res.status(404).json({ error: 'Transaksi pengeluaran tidak ditemukan.' });
+        return;
+      }
+      res.json({ ok: true, id });
     }
   );
 
@@ -3135,6 +3371,91 @@ export function createApiApp(options?: { isServerless?: boolean }) {
       const fresh = await resetDatabaseToSeed();
       embeddingCache.clear();
       res.json({ ok: true, schoolProfile: fresh.schoolProfile });
+    }
+  );
+
+  // Administrator-only bulk clear for Tagihan, Pendapatan, Pengeluaran, or Laporan Keuangan
+  app.post(
+    '/api/admin/clear-data',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      if (req.authUser!.role !== 'administrator') {
+        res.status(403).json({
+          error: 'Akses ditolak. Hanya Administrator yang dapat membersihkan seluruh isi data.',
+        });
+        return;
+      }
+
+      const { scope } = (req.body || {}) as { scope?: string };
+      if (
+        scope !== 'invoices' &&
+        scope !== 'income' &&
+        scope !== 'expense' &&
+        scope !== 'reports'
+      ) {
+        res.status(400).json({
+          error: 'Target pembersihan data tidak valid (pilih tagihan, pendapatan, pengeluaran, atau laporan).',
+        });
+        return;
+      }
+
+      const typedScope: FinancialClearScope = scope;
+      const result = await withStoreTransaction((db) => {
+        const cleared = clearFinancialCollections({
+          scope: typedScope,
+          invoices: db.invoices,
+          recurringRules: db.recurringRules || [],
+          incomeTransactions: db.incomeTransactions,
+          expenseTransactions: db.expenseTransactions,
+          cashAdjustments: db.cashAdjustments,
+        });
+
+        db.invoices = cleared.invoices;
+        db.recurringRules = cleared.recurringRules;
+        db.incomeTransactions = cleared.incomeTransactions;
+        db.expenseTransactions = cleared.expenseTransactions;
+        db.cashAdjustments = cleared.cashAdjustments;
+
+        const auditLabels: Record<
+          FinancialClearScope,
+          { action: string; resource: string; detail: string }
+        > = {
+          invoices: {
+            action: 'BERSIHKAN_TAGIHAN',
+            resource: 'invoices',
+            detail: `Membersihkan seluruh tagihan (${cleared.clearedCounts.invoices} tagihan & ${cleared.clearedCounts.recurringRules} aturan otomatis).`,
+          },
+          income: {
+            action: 'BERSIHKAN_PENDAPATAN',
+            resource: 'income_transactions',
+            detail: `Membersihkan seluruh transaksi pendapatan (${cleared.clearedCounts.incomeTransactions} transaksi) dan mereset saldo pembayaran tagihan.`,
+          },
+          expense: {
+            action: 'BERSIHKAN_PENGELUARAN',
+            resource: 'expense_transactions',
+            detail: `Membersihkan seluruh transaksi pengeluaran (${cleared.clearedCounts.expenseTransactions} transaksi).`,
+          },
+          reports: {
+            action: 'BERSIHKAN_LAPORAN_KEUANGAN',
+            resource: 'reports',
+            detail: `Membersihkan seluruh data laporan keuangan (${cleared.clearedCounts.invoices} tagihan, ${cleared.clearedCounts.incomeTransactions} pemasukan, ${cleared.clearedCounts.expenseTransactions} pengeluaran, ${cleared.clearedCounts.cashAdjustments} penyesuaian kas).`,
+          },
+        };
+
+        const meta = auditLabels[typedScope];
+        appendAudit(
+          db,
+          req.authUser!,
+          meta.action,
+          meta.resource,
+          typedScope,
+          meta.detail
+        );
+        return cleared.clearedCounts;
+      });
+
+      embeddingCache.clear();
+      res.json({ ok: true, scope: typedScope, clearedCounts: result });
     }
   );
 

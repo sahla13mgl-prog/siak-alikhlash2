@@ -157,7 +157,7 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Audit Log',
     shortLabel: 'Audit',
     icon: History,
-    roles: ['administrator', 'bendahara'],
+    roles: ['administrator'],
   },
   {
     id: 'settings',
@@ -483,6 +483,12 @@ function MainApp() {
     if (!currentUser) return [];
     return NAV_ITEMS.filter((item) => item.roles.includes(currentUser.role));
   }, [currentUser]);
+
+  useEffect(() => {
+    if (currentUser && activeTab === 'audit' && currentUser.role !== 'administrator') {
+      setActiveTab('dashboard');
+    }
+  }, [currentUser, activeTab]);
 
   const mobilePrimaryTabs = useMemo(() => visibleNavItems.slice(0, 4), [visibleNavItems]);
 
@@ -989,7 +995,7 @@ function MainApp() {
 
           {(activeTab === 'reports' ||
             activeTab === 'smart_search' ||
-            activeTab === 'audit' ||
+            (activeTab === 'audit' && currentUser.role === 'administrator') ||
             activeTab === 'settings') && (
             <ReportsAndAuditView
               key={activeTab}

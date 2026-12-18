@@ -55,6 +55,8 @@ export const BillingView: React.FC<BillingViewProps> = ({
   const [duplicateConflict, setDuplicateConflict] = useState<Invoice | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Invoice | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [clearingInvoices, setClearingInvoices] = useState(false);
 
   const [scope, setScope] = useState<BillingTargetScope>('single');
   const [studentId, setStudentId] = useState('');
@@ -79,20 +81,22 @@ export const BillingView: React.FC<BillingViewProps> = ({
   const [waType, setWaType] = useState<'Tagihan' | 'Pengingat' | 'Tunggakan'>('Tunggakan');
 
   useEffect(() => {
-    if (!showCreateModal && !deleteTarget) return;
+    if (!showCreateModal && !deleteTarget && !showClearConfirm) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setShowCreateModal(false);
         setEditingInvoice(null);
         setDuplicateConflict(null);
         setDeleteTarget(null);
+        if (!clearingInvoices) setShowClearConfirm(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showCreateModal, deleteTarget]);
+  }, [showCreateModal, deleteTarget, showClearConfirm, clearingInvoices]);
 
-  const isStaff = currentUser.role === 'administrator' || currentUser.role === 'bendahara';
+  const isAdmin = currentUser.role === 'administrator';
+  const isStaff = isAdmin || currentUser.role === 'bendahara';
   const isSiswa = currentUser.role === 'siswa';
 
   const filteredInvoices = useMemo(() => {
@@ -330,6 +334,36 @@ export const BillingView: React.FC<BillingViewProps> = ({
     }
   };
 
+  const handleClearAllInvoices = async () => {
+    setClearingInvoices(true);
+    try {
+      const res = await fetch('/api/admin/clear-data', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ scope: 'invoices' }),
+      });
+      const data = await safeReadJson<{
+        ok?: boolean;
+        error?: string;
+        clearedCounts?: { invoices?: number; recurringRules?: number };
+      }>(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal membersihkan seluruh data tagihan.');
+      setShowClearConfirm(false);
+      await onRefresh();
+      onNotify(
+        'success',
+        `Berhasil membersihkan ${data.clearedCounts?.invoices ?? 0} tagihan dan ${data.clearedCounts?.recurringRules ?? 0} aturan otomatis.`
+      );
+    } catch (err: unknown) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal membersihkan data tagihan.');
+    } finally {
+      setClearingInvoices(false);
+    }
+  };
+
   const allStudentArrearsMap = useMemo(() => {
     const summaries = buildStudentAllArrearsSummaries({
       students: state.students,
@@ -370,14 +404,26 @@ export const BillingView: React.FC<BillingViewProps> = ({
         </div>
 
         {isStaff && (
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 transition-colors self-start"
-          >
-            <Plus className="w-4 h-4" />
-            Buat Tagihan Baru
-          </button>
+          <div className="flex flex-wrap items-center gap-2 self-start">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowClearConfirm(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-semibold text-red-700 hover:bg-red-100 transition-colors"
+              >
+                <Trash2 className="w-4 h-4" />
+                Bersihkan Semua Tagihan
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              Buat Tagihan Baru
+            </button>
+          </div>
         )}
       </div>
 
@@ -1132,6 +1178,66 @@ export const BillingView: React.FC<BillingViewProps> = ({
                 className="rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
               >
                 {deleting ? 'Menghapus...' : 'Ya, Hapus Tagihan'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: CONFIRM CLEAR ALL INVOICES (ADMIN ONLY) */}
+      {showClearConfirm && isAdmin && (
+        <div
+          className="fixed inset-0 z-50 flex bg-slate-900/50 p-4 overflow-y-auto"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !clearingInvoices) setShowClearConfirm(false);
+          }}
+        >
+          <div className="m-auto w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold text-red-800">Bersihkan Seluruh Isi Tagihan?</h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Tindakan ini hanya tersedia untuk Administrator dan akan menghapus permanen seluruh
+                  daftar tagihan serta aturan tagihan otomatis.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={clearingInvoices}
+                aria-label="Tutup konfirmasi bersihkan tagihan"
+                onClick={() => setShowClearConfirm(false)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Tutup</span>
+              </button>
+            </div>
+
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3.5 text-xs text-red-900 space-y-1">
+              <p>
+                <strong>{state.invoices.length}</strong> tagihan siswa dan{' '}
+                <strong>{state.recurringRules?.length || 0}</strong> aturan tagihan otomatis akan
+                dikosongkan.
+              </p>
+              <p>Riwayat transaksi pendapatan yang sudah tercatat tetap dipertahankan.</p>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={clearingInvoices}
+                onClick={() => setShowClearConfirm(false)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={clearingInvoices}
+                onClick={handleClearAllInvoices}
+                className="rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {clearingInvoices ? 'Membersihkan...' : 'Ya, Bersihkan Semua Tagihan'}
               </button>
             </div>
           </div>

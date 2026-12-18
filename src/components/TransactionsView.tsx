@@ -5,11 +5,13 @@ import {
   Download,
   Eye,
   FileText,
+  Pencil,
   Plus,
   Printer,
   RotateCcw,
   Scale,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import type {
@@ -194,10 +196,36 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   // Expense Proof Nota Modal
   const [proofPreview, setProofPreview] = useState<{ title: string; image: string } | null>(null);
 
+  // Edit / Delete / Bulk Clear States
+  const [editingIncome, setEditingIncome] = useState<IncomeTransaction | null>(null);
+  const [editIncDate, setEditIncDate] = useState('');
+  const [editIncAmount, setEditIncAmount] = useState('');
+  const [editIncMethod, setEditIncMethod] = useState<PaymentMethod>('Tunai');
+  const [editIncCategory, setEditIncCategory] = useState('');
+  const [editIncPeriod, setEditIncPeriod] = useState('');
+  const [editIncNotes, setEditIncNotes] = useState('');
+  const [deleteIncomeTarget, setDeleteIncomeTarget] = useState<IncomeTransaction | null>(null);
+
+  const [editingExpense, setEditingExpense] = useState<ExpenseTransaction | null>(null);
+  const [deleteExpenseTarget, setDeleteExpenseTarget] = useState<ExpenseTransaction | null>(null);
+
+  const [showClearConfirm, setShowClearConfirm] = useState<'income' | 'expense' | null>(null);
+  const [clearingScope, setClearingScope] = useState(false);
+
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!showIncomeModal && !showExpenseModal && !showAdjModal && !reversalTarget && !proofPreview) {
+    if (
+      !showIncomeModal &&
+      !showExpenseModal &&
+      !showAdjModal &&
+      !reversalTarget &&
+      !proofPreview &&
+      !editingIncome &&
+      !deleteIncomeTarget &&
+      !deleteExpenseTarget &&
+      !showClearConfirm
+    ) {
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -207,9 +235,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           onClearPreselectedInvoice();
         }
         setShowExpenseModal(false);
+        setEditingExpense(null);
         setShowAdjModal(false);
         setReversalTarget(null);
         setProofPreview(null);
+        setEditingIncome(null);
+        setDeleteIncomeTarget(null);
+        setDeleteExpenseTarget(null);
+        if (!clearingScope) setShowClearConfirm(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -220,6 +253,11 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
     showAdjModal,
     reversalTarget,
     proofPreview,
+    editingIncome,
+    deleteIncomeTarget,
+    deleteExpenseTarget,
+    showClearConfirm,
+    clearingScope,
     onClearPreselectedInvoice,
   ]);
 
@@ -230,7 +268,8 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
     }
   }, [state.settings.expenseCategories, expCategory]);
 
-  const isStaff = currentUser.role === 'administrator' || currentUser.role === 'bendahara';
+  const isAdmin = currentUser.role === 'administrator';
+  const isStaff = isAdmin || currentUser.role === 'bendahara';
   const isSiswa = currentUser.role === 'siswa';
 
   const selectedStudent = useMemo(
@@ -600,12 +639,115 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
     }
   };
 
+  const openEditIncomeModal = (tx: IncomeTransaction) => {
+    setEditingIncome(tx);
+    setEditIncDate(tx.txDate);
+    setEditIncAmount(String(tx.paidAmount));
+    setEditIncMethod(tx.paymentMethod);
+    setEditIncCategory(tx.category);
+    setEditIncPeriod(tx.period);
+    setEditIncNotes(tx.notes || '');
+  };
+
+  const handleUpdateIncome = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingIncome) return;
+    setSubmitting(true);
+    try {
+      const payload: Record<string, unknown> = {
+        txDate: editIncDate,
+        paymentMethod: editIncMethod,
+        notes: editIncNotes,
+      };
+      if (editingIncome.status !== 'Dibatalkan') {
+        payload.paidAmount = Number(editIncAmount);
+      }
+      if (!editingIncome.invoiceId) {
+        payload.category = editIncCategory;
+        payload.period = editIncPeriod;
+      }
+      const res = await fetch(`/api/income/${editingIncome.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await safeReadJson<{
+        transaction?: IncomeTransaction;
+        error?: string;
+      }>(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal memperbarui transaksi pendapatan.');
+      const updatedNo = editingIncome.txNumber;
+      setEditingIncome(null);
+      await onRefresh();
+      onNotify('success', `Transaksi pendapatan ${updatedNo} berhasil diperbarui.`);
+    } catch (err: unknown) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal memperbarui transaksi.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmDeleteIncome = async () => {
+    if (!deleteIncomeTarget) return;
+    setSubmitting(true);
+    try {
+      const res = await fetch(`/api/income/${deleteIncomeTarget.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await safeReadJson<{ ok?: boolean; error?: string }>(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal menghapus transaksi pendapatan.');
+      const deletedNo = deleteIncomeTarget.txNumber;
+      setDeleteIncomeTarget(null);
+      await onRefresh();
+      onNotify('success', `Transaksi pendapatan ${deletedNo} berhasil dihapus.`);
+    } catch (err: unknown) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal menghapus transaksi.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const openCreateExpenseModal = () => {
+    setEditingExpense(null);
+    setExpCategory(state.settings.expenseCategories[0] || '');
+    setExpDate(new Date().toISOString().slice(0, 10));
+    setExpRecipient('');
+    setExpDesc('');
+    setExpAmount('');
+    setExpMethod('Tunai');
+    setExpFunding('Kas Utama Sekolah');
+    setExpProofImage('');
+    setExpNotes('');
+    setShowExpenseModal(true);
+  };
+
+  const openEditExpenseModal = (exp: ExpenseTransaction) => {
+    setEditingExpense(exp);
+    setExpCategory(exp.category);
+    setExpDate(exp.txDate);
+    setExpRecipient(exp.recipientName);
+    setExpDesc(exp.description);
+    setExpAmount(String(exp.amount));
+    setExpMethod(exp.paymentMethod);
+    setExpFunding(exp.fundingSource || 'Kas Utama Sekolah');
+    setExpProofImage(exp.proofImage || '');
+    setExpNotes(exp.notes || '');
+    setShowExpenseModal(true);
+  };
+
   const handleRecordExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     try {
-      const res = await fetch('/api/expenses', {
-        method: 'POST',
+      const isEdit = Boolean(editingExpense);
+      const url = isEdit ? `/api/expenses/${editingExpense!.id}` : '/api/expenses';
+      const method = isEdit ? 'PUT' : 'POST';
+      const res = await fetch(url, {
+        method,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
@@ -615,27 +757,95 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           category: expCategory,
           recipientName: expRecipient,
           description: expDesc,
-          amount: Number(expAmount),
+          amount:
+            isEdit && editingExpense?.status === 'Dibatalkan'
+              ? editingExpense.amount
+              : Number(expAmount),
           paymentMethod: expMethod,
           fundingSource: expFunding,
-          proofImage: expProofImage,
+          proofImage: isEdit ? (expProofImage ? expProofImage : null) : expProofImage,
           notes: expNotes,
         }),
       });
-      const data = await safeReadJson(res);
-      if (!res.ok) throw new Error(data.error || 'Gagal mencatat pengeluaran.');
+      const data = await safeReadJson<{ txNumber?: string; amount?: number; error?: string }>(res);
+      if (!res.ok) {
+        throw new Error(
+          data.error || (isEdit ? 'Gagal memperbarui pengeluaran.' : 'Gagal mencatat pengeluaran.')
+        );
+      }
       setShowExpenseModal(false);
+      setEditingExpense(null);
       setExpRecipient('');
       setExpDesc('');
       setExpAmount('');
       setExpProofImage('');
       setExpNotes('');
       await onRefresh();
-      onNotify('success', `Pengeluaran ${data.txNumber} sebesar ${formatRupiah(data.amount)} tercatat.`);
+      onNotify(
+        'success',
+        isEdit
+          ? `Pengeluaran ${data.txNumber} berhasil diperbarui.`
+          : `Pengeluaran ${data.txNumber} sebesar ${formatRupiah(data.amount || 0)} tercatat.`
+      );
     } catch (err: unknown) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal mencatat pengeluaran.');
+      onNotify('error', err instanceof Error ? err.message : 'Gagal menyimpan pengeluaran.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleConfirmDeleteExpense = async () => {
+    if (!deleteExpenseTarget) return;
+    setSubmitting(true);
+    try {
+      const res = await fetch(`/api/expenses/${deleteExpenseTarget.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await safeReadJson<{ ok?: boolean; error?: string }>(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal menghapus transaksi pengeluaran.');
+      const deletedNo = deleteExpenseTarget.txNumber;
+      setDeleteExpenseTarget(null);
+      await onRefresh();
+      onNotify('success', `Pengeluaran ${deletedNo} berhasil dihapus.`);
+    } catch (err: unknown) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal menghapus pengeluaran.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleClearTransactions = async () => {
+    if (!showClearConfirm) return;
+    setClearingScope(true);
+    try {
+      const res = await fetch('/api/admin/clear-data', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ scope: showClearConfirm }),
+      });
+      const data = await safeReadJson<{
+        ok?: boolean;
+        error?: string;
+        clearedCounts?: { incomeTransactions?: number; expenseTransactions?: number };
+      }>(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal membersihkan seluruh data transaksi.');
+      const targetScope = showClearConfirm;
+      setShowClearConfirm(null);
+      await onRefresh();
+      onNotify(
+        'success',
+        targetScope === 'income'
+          ? `Berhasil membersihkan ${data.clearedCounts?.incomeTransactions ?? 0} transaksi pendapatan.`
+          : `Berhasil membersihkan ${data.clearedCounts?.expenseTransactions ?? 0} transaksi pengeluaran.`
+      );
+    } catch (err: unknown) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal membersihkan data.');
+    } finally {
+      setClearingScope(false);
     }
   };
 
@@ -800,6 +1010,28 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               </>
             )}
 
+            {isAdmin && mode === 'income' && (
+              <button
+                type="button"
+                onClick={() => setShowClearConfirm('income')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Bersihkan Semua Pendapatan
+              </button>
+            )}
+
+            {isAdmin && mode === 'expense' && (
+              <button
+                type="button"
+                onClick={() => setShowClearConfirm('expense')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-100"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Bersihkan Semua Pengeluaran
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -813,7 +1045,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                   setIncomePaidAmount('');
                   setShowIncomeModal(true);
                 } else if (mode === 'expense') {
-                  setShowExpenseModal(true);
+                  openCreateExpenseModal();
                 } else {
                   setShowAdjModal(true);
                 }
@@ -954,6 +1186,18 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                           <Printer className="w-3.5 h-3.5" />
                           Kuitansi
                         </button>
+                        {isStaff && (
+                          <button
+                            type="button"
+                            title="Edit Transaksi Pendapatan"
+                            aria-label={`Edit pendapatan ${tx.txNumber}`}
+                            onClick={() => openEditIncomeModal(tx)}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            Edit
+                          </button>
+                        )}
                         {isStaff && tx.status !== 'Dibatalkan' && (
                           <button
                             type="button"
@@ -966,9 +1210,21 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                                 label: `${tx.txNumber} (${formatRupiah(tx.paidAmount)})`,
                               })
                             }
-                            className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-red-700 hover:bg-red-50"
+                            className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-amber-700 hover:bg-amber-50"
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {isStaff && (
+                          <button
+                            type="button"
+                            title="Hapus Transaksi Pendapatan"
+                            aria-label={`Hapus pendapatan ${tx.txNumber}`}
+                            onClick={() => setDeleteIncomeTarget(tx)}
+                            className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Hapus
                           </button>
                         )}
                       </div>
@@ -1046,6 +1302,16 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                               Nota
                             </button>
                           )}
+                          <button
+                            type="button"
+                            title="Edit Transaksi Pengeluaran"
+                            aria-label={`Edit pengeluaran ${exp.txNumber}`}
+                            onClick={() => openEditExpenseModal(exp)}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            Edit
+                          </button>
                           {exp.status !== 'Dibatalkan' && (
                             <button
                               type="button"
@@ -1058,11 +1324,21 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                                   label: `${exp.txNumber} (${formatRupiah(exp.amount)})`,
                                 })
                               }
-                              className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-red-700"
+                              className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-amber-700 hover:bg-amber-50"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
                             </button>
                           )}
+                          <button
+                            type="button"
+                            title="Hapus Transaksi Pengeluaran"
+                            aria-label={`Hapus pengeluaran ${exp.txNumber}`}
+                            onClick={() => setDeleteExpenseTarget(exp)}
+                            className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Hapus
+                          </button>
                         </div>
                       </td>
                     )}
@@ -1787,25 +2063,38 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
         </div>
       )}
 
-      {/* MODAL: RECORD EXPENSE */}
+      {/* MODAL: RECORD / EDIT EXPENSE */}
       {showExpenseModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               setShowExpenseModal(false);
+              setEditingExpense(null);
               onClearPreselectedInvoice();
             }
           }}
         >
           <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl my-8">
             <div className="flex items-center justify-between gap-3">
-              <h3 className="text-lg font-bold text-slate-900">Catat Pengeluaran Sekolah</h3>
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  {editingExpense
+                    ? `Edit Pengeluaran · ${editingExpense.txNumber}`
+                    : 'Catat Pengeluaran Sekolah'}
+                </h3>
+                {editingExpense?.status === 'Dibatalkan' && (
+                  <p className="text-xs text-red-700 mt-0.5">
+                    Transaksi berstatus Dibatalkan: nominal tidak dapat diubah.
+                  </p>
+                )}
+              </div>
               <button
                 type="button"
                 aria-label="Tutup form pengeluaran"
                 onClick={() => {
                   setShowExpenseModal(false);
+                  setEditingExpense(null);
                   onClearPreselectedInvoice();
                 }}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 shrink-0"
@@ -1823,7 +2112,12 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                     onChange={(e) => setExpCategory(e.target.value)}
                     className="w-full h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm"
                   >
-                    {state.settings.expenseCategories.map((c) => (
+                    {Array.from(
+                      new Set([
+                        ...state.settings.expenseCategories,
+                        ...(editingExpense ? [editingExpense.category] : []),
+                      ])
+                    ).map((c) => (
                       <option key={c} value={c}>
                         {c}
                       </option>
@@ -1868,9 +2162,10 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                     required
                     min={500}
                     type="number"
+                    disabled={editingExpense?.status === 'Dibatalkan'}
                     value={expAmount}
                     onChange={(e) => setExpAmount(e.target.value)}
-                    className="w-full h-10 rounded-lg border border-slate-300 px-3 text-sm font-mono"
+                    className="w-full h-10 rounded-lg border border-slate-300 px-3 text-sm font-mono disabled:bg-slate-100"
                   />
                 </div>
                 <div>
@@ -1920,6 +2215,15 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                     }}
                     className="text-xs text-slate-600 mt-1"
                   />
+                  {expProofImage && (
+                    <button
+                      type="button"
+                      onClick={() => setExpProofImage('')}
+                      className="text-[11px] text-red-600 hover:underline mt-1"
+                    >
+                      Hapus Lampiran Nota
+                    </button>
+                  )}
                 </div>
               </div>
               <div>
@@ -1936,6 +2240,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                   type="button"
                   onClick={() => {
                     setShowExpenseModal(false);
+                    setEditingExpense(null);
                     onClearPreselectedInvoice();
                   }}
                   className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
@@ -1945,9 +2250,13 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="rounded-lg bg-emerald-700 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+                  className="rounded-lg bg-emerald-700 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
                 >
-                  Simpan Pengeluaran
+                  {submitting
+                    ? 'Menyimpan...'
+                    : editingExpense
+                    ? 'Simpan Perubahan Pengeluaran'
+                    : 'Simpan Pengeluaran'}
                 </button>
               </div>
             </form>
@@ -2166,6 +2475,365 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               >
                 <X className="w-3.5 h-3.5" />
                 Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: EDIT INCOME TRANSACTION */}
+      {editingIncome && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !submitting) setEditingIncome(null);
+          }}
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl my-8">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  Edit Pendapatan · {editingIncome.txNumber}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {editingIncome.studentName || 'Pemasukan Umum / Donatur'} ·{' '}
+                  {editingIncome.receiptNumber}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={submitting}
+                aria-label="Tutup form edit pendapatan"
+                onClick={() => setEditingIncome(null)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Tutup</span>
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateIncome} className="mt-4 space-y-3.5">
+              {editingIncome.invoiceId && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 space-y-0.5">
+                  <p className="font-semibold">
+                    Terhubung Tagihan: {editingIncome.category} ({editingIncome.period})
+                  </p>
+                  <p>
+                    Perubahan nominal otomatis menghitung ulang sisa tagihan &amp; status lunas siswa.
+                  </p>
+                </div>
+              )}
+
+              {!editingIncome.invoiceId && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Kategori
+                    </label>
+                    <select
+                      value={editIncCategory}
+                      onChange={(e) => setEditIncCategory(e.target.value)}
+                      className="w-full h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                    >
+                      {Array.from(
+                        new Set([...state.settings.incomeCategories, editingIncome.category])
+                      ).map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Periode
+                    </label>
+                    <input
+                      required
+                      type="text"
+                      value={editIncPeriod}
+                      onChange={(e) => setEditIncPeriod(e.target.value)}
+                      className="w-full h-10 rounded-lg border border-slate-300 px-3 text-sm"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Nominal Dibayar (Rp)
+                  </label>
+                  <input
+                    required
+                    min={1000}
+                    type="number"
+                    disabled={editingIncome.status === 'Dibatalkan'}
+                    value={editIncAmount}
+                    onChange={(e) => setEditIncAmount(e.target.value)}
+                    className="w-full h-10 rounded-lg border border-slate-300 px-3 text-sm font-mono disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Metode Pembayaran
+                  </label>
+                  <select
+                    value={editIncMethod}
+                    onChange={(e) => setEditIncMethod(e.target.value as PaymentMethod)}
+                    className="w-full h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                  >
+                    <option value="Tunai">Tunai</option>
+                    <option value="Transfer Bank">Transfer Bank</option>
+                    <option value="QRIS">QRIS</option>
+                    <option value="Lainnya">Lainnya</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Tanggal Transaksi
+                </label>
+                <input
+                  required
+                  type="date"
+                  value={editIncDate}
+                  onChange={(e) => setEditIncDate(e.target.value)}
+                  className="w-full h-10 rounded-lg border border-slate-300 px-3 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Keterangan
+                </label>
+                <input
+                  type="text"
+                  value={editIncNotes}
+                  onChange={(e) => setEditIncNotes(e.target.value)}
+                  placeholder="Catatan tambahan"
+                  className="w-full h-10 rounded-lg border border-slate-300 px-3 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setEditingIncome(null)}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                >
+                  {submitting ? 'Menyimpan...' : 'Simpan Perubahan Pendapatan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: CONFIRM DELETE INCOME */}
+      {deleteIncomeTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !submitting) setDeleteIncomeTarget(null);
+          }}
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold text-red-800">Hapus Transaksi Pendapatan?</h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Penghapusan permanen akan menyesuaikan ulang saldo tagihan siswa terkait dan
+                  dicatat di Audit Log.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={submitting}
+                aria-label="Tutup konfirmasi hapus pendapatan"
+                onClick={() => setDeleteIncomeTarget(null)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Tutup</span>
+              </button>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1">
+              <p className="font-bold text-slate-900">
+                {deleteIncomeTarget.txNumber} ·{' '}
+                {deleteIncomeTarget.studentName || 'Pemasukan Umum / Donatur'}
+              </p>
+              <p className="text-slate-600">
+                {deleteIncomeTarget.category} ({deleteIncomeTarget.period}) ·{' '}
+                {formatTanggalIndonesia(deleteIncomeTarget.txDate)}
+              </p>
+              <p className="font-mono font-bold text-emerald-700">
+                Nominal: {formatRupiah(deleteIncomeTarget.paidAmount)}
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setDeleteIncomeTarget(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleConfirmDeleteIncome}
+                className="rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+              >
+                {submitting ? 'Menghapus...' : 'Ya, Hapus Pendapatan'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: CONFIRM DELETE EXPENSE */}
+      {deleteExpenseTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !submitting) setDeleteExpenseTarget(null);
+          }}
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold text-red-800">Hapus Transaksi Pengeluaran?</h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Penghapusan permanen akan mengeluarkan catatan ini dari pembukuan dan dicatat di
+                  Audit Log.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={submitting}
+                aria-label="Tutup konfirmasi hapus pengeluaran"
+                onClick={() => setDeleteExpenseTarget(null)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Tutup</span>
+              </button>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1">
+              <p className="font-bold text-slate-900">
+                {deleteExpenseTarget.txNumber} · {deleteExpenseTarget.recipientName}
+              </p>
+              <p className="text-slate-600">
+                {deleteExpenseTarget.category} · {deleteExpenseTarget.description}
+              </p>
+              <p className="font-mono font-bold text-slate-900">
+                Nominal: {formatRupiah(deleteExpenseTarget.amount)}
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setDeleteExpenseTarget(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleConfirmDeleteExpense}
+                className="rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+              >
+                {submitting ? 'Menghapus...' : 'Ya, Hapus Pengeluaran'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: CONFIRM CLEAR ALL INCOME OR EXPENSE (ADMIN ONLY) */}
+      {showClearConfirm && isAdmin && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !clearingScope) setShowClearConfirm(null);
+          }}
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold text-red-800">
+                  {showClearConfirm === 'income'
+                    ? 'Bersihkan Seluruh Isi Pendapatan?'
+                    : 'Bersihkan Seluruh Isi Pengeluaran?'}
+                </h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Tindakan khusus Administrator ini akan menghapus permanen seluruh riwayat pada
+                  halaman ini.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={clearingScope}
+                aria-label="Tutup konfirmasi bersihkan data"
+                onClick={() => setShowClearConfirm(null)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Tutup</span>
+              </button>
+            </div>
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3.5 text-xs text-red-900 space-y-1">
+              {showClearConfirm === 'income' ? (
+                <>
+                  <p>
+                    <strong>{state.incomeTransactions.length}</strong> transaksi pendapatan &amp;
+                    pembayaran akan dihapus.
+                  </p>
+                  <p>
+                    Saldo tagihan siswa yang ada otomatis direset ke status belum dibayar agar
+                    laporan tetap konsisten.
+                  </p>
+                </>
+              ) : (
+                <p>
+                  <strong>{state.expenseTransactions.length}</strong> transaksi pengeluaran sekolah
+                  akan dihapus permanen.
+                </p>
+              )}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={clearingScope}
+                onClick={() => setShowClearConfirm(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={clearingScope}
+                onClick={handleClearTransactions}
+                className="rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+              >
+                {clearingScope
+                  ? 'Membersihkan...'
+                  : showClearConfirm === 'income'
+                  ? 'Ya, Bersihkan Semua Pendapatan'
+                  : 'Ya, Bersihkan Semua Pengeluaran'}
               </button>
             </div>
           </div>

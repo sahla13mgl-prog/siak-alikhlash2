@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyBatchPaymentsToInvoices,
+  applyExpenseTransactionEdit,
+  applyIncomeTransactionDeletion,
+  applyIncomeTransactionEdit,
   applyInvoiceEdits,
   applyPartialPaymentToInvoice,
   buildAllArrearsWhatsAppMessage,
@@ -13,6 +16,7 @@ import {
   calculateCashSummary,
   calculateTotalArrears,
   canPerformAction,
+  clearFinancialCollections,
   computeCosineSimilarity,
   computeInvoiceStatus,
   computeReportDateRange,
@@ -39,6 +43,8 @@ import {
   validateUserDeleteOrDemote,
 } from './finance';
 import type {
+  CashAdjustment,
+  ExpenseTransaction,
   IncomeTransaction,
   Invoice,
   RecurringBillingRule,
@@ -1568,3 +1574,271 @@ test('mutateStringMasterList supports add, edit, delete with duplicate and non-e
   });
   assert.equal(deleteLast.ok, false);
 });
+
+test('audit_logs RBAC permission is restricted strictly to Administrator', () => {
+  assert.equal(canPerformAction('administrator', 'audit_logs', 'read'), true);
+  assert.equal(canPerformAction('administrator', 'audit_logs', 'export'), true);
+  assert.equal(canPerformAction('bendahara', 'audit_logs', 'read'), false);
+  assert.equal(canPerformAction('bendahara', 'audit_logs', 'export'), false);
+  assert.equal(canPerformAction('komite', 'audit_logs', 'read'), false);
+  assert.equal(canPerformAction('siswa', 'audit_logs', 'read'), false);
+});
+
+test('applyIncomeTransactionEdit and applyIncomeTransactionDeletion keep linked invoice balances accurate', () => {
+  const invoice: Invoice = {
+    id: 'inv-ed-1',
+    invoiceNumber: 'TAG-ED-1',
+    studentId: 's1',
+    studentName: 'Ahmad',
+    nisn: '0140001',
+    className: '4A',
+    category: 'SPP',
+    period: 'Desember 2026',
+    academicYear: '2026/2027',
+    semester: 'Ganjil',
+    totalAmount: 250000,
+    paidAmount: 100000,
+    remainingAmount: 150000,
+    dueDate: '2026-12-10',
+    status: 'Dibayar Sebagian',
+    createdBy: 'Bendahara',
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z',
+  };
+
+  const tx: IncomeTransaction = {
+    id: 'inc-ed-1',
+    txNumber: 'MSK-ED-1',
+    txDate: '2026-12-05',
+    studentId: 's1',
+    studentName: 'Ahmad',
+    invoiceId: 'inv-ed-1',
+    category: 'SPP',
+    period: 'Desember 2026',
+    billAmount: 250000,
+    paidAmount: 100000,
+    remainingAfter: 150000,
+    paymentMethod: 'Tunai',
+    notes: 'Cicilan 1',
+    officerName: 'Bendahara',
+    officerId: 'u2',
+    status: 'Dibayar Sebagian',
+    receiptNumber: 'KWT-ED-1',
+    createdAt: '2026-12-05T00:00:00Z',
+  };
+
+  // Overpaying invoice throws
+  assert.throws(() =>
+    applyIncomeTransactionEdit({
+      transaction: tx,
+      linkedInvoice: invoice,
+      updates: { paidAmount: 300000 },
+      referenceDateIso: '2026-12-16',
+    })
+  );
+
+  // Editing to full amount settles invoice
+  const settled = applyIncomeTransactionEdit({
+    transaction: tx,
+    linkedInvoice: invoice,
+    updates: {
+      paidAmount: 250000,
+      paymentMethod: 'Transfer Bank',
+      txDate: '2026-12-06',
+      notes: 'Dilunasi setelah koreksi',
+    },
+    referenceDateIso: '2026-12-16',
+  });
+  assert.equal(settled.updatedTransaction.paidAmount, 250000);
+  assert.equal(settled.updatedTransaction.remainingAfter, 0);
+  assert.equal(settled.updatedTransaction.status, 'Lunas');
+  assert.equal(settled.updatedTransaction.paymentMethod, 'Transfer Bank');
+  assert.equal(settled.updatedInvoice?.paidAmount, 250000);
+  assert.equal(settled.updatedInvoice?.remainingAmount, 0);
+  assert.equal(settled.updatedInvoice?.status, 'Lunas');
+
+  // Deleting settled payment rolls invoice back cleanly
+  const deleted = applyIncomeTransactionDeletion({
+    targetId: tx.id,
+    incomeTransactions: [settled.updatedTransaction],
+    invoices: [settled.updatedInvoice!],
+    referenceDateIso: '2026-12-16',
+  });
+  assert.equal(deleted.incomeTransactions.length, 0);
+  assert.equal(deleted.invoices[0].paidAmount, 0);
+  assert.equal(deleted.invoices[0].remainingAmount, 250000);
+  assert.equal(deleted.invoices[0].status, 'Terlambat');
+});
+
+test('applyExpenseTransactionEdit updates fields and protects cancelled expense amounts', () => {
+  const exp: ExpenseTransaction = {
+    id: 'exp-ed-1',
+    txNumber: 'KLR-ED-1',
+    txDate: '2026-12-05',
+    category: 'Operasional',
+    recipientName: 'Toko Buku',
+    description: 'Beli spidol',
+    amount: 50000,
+    paymentMethod: 'Tunai',
+    fundingSource: 'Kas Utama Sekolah',
+    proofImage: 'data:image/png;base64,AAA',
+    officerName: 'Bendahara',
+    officerId: 'u2',
+    notes: '',
+    status: 'Sah',
+    createdAt: '2026-12-05T00:00:00Z',
+  };
+
+  const edited = applyExpenseTransactionEdit({
+    expense: exp,
+    updates: {
+      amount: 75000,
+      recipientName: 'Toko ATK Berkah',
+      description: 'Beli spidol dan penghapus papan',
+      paymentMethod: 'QRIS',
+      proofImage: null,
+    },
+  });
+  assert.equal(edited.amount, 75000);
+  assert.equal(edited.recipientName, 'Toko ATK Berkah');
+  assert.equal(edited.paymentMethod, 'QRIS');
+  assert.equal(edited.proofImage, undefined);
+
+  assert.throws(() =>
+    applyExpenseTransactionEdit({
+      expense: { ...exp, status: 'Dibatalkan' },
+      updates: { amount: 90000 },
+    })
+  );
+});
+
+test('clearFinancialCollections clears scoped collections while preserving ledger consistency', () => {
+  const invoice: Invoice = {
+    id: 'inv-c1',
+    invoiceNumber: 'TAG-C1',
+    studentId: 's1',
+    studentName: 'Ahmad',
+    nisn: '0140001',
+    className: '4A',
+    category: 'SPP',
+    period: 'Desember 2026',
+    academicYear: '2026/2027',
+    semester: 'Ganjil',
+    totalAmount: 250000,
+    paidAmount: 250000,
+    remainingAmount: 0,
+    dueDate: '2026-12-10',
+    status: 'Lunas',
+    createdBy: 'Admin',
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-05T00:00:00Z',
+  };
+  const rule: RecurringBillingRule = {
+    id: 'rec-c1',
+    category: 'SPP',
+    frequency: 'monthly',
+    generateMode: 'auto_monthly',
+    scope: 'all',
+    amount: 250000,
+    dueDay: 10,
+    startYearMonth: '2026-12',
+    isActive: true,
+    createdBy: 'Admin',
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z',
+  };
+  const inc: IncomeTransaction = {
+    id: 'inc-c1',
+    txNumber: 'MSK-C1',
+    txDate: '2026-12-05',
+    studentId: 's1',
+    studentName: 'Ahmad',
+    invoiceId: 'inv-c1',
+    category: 'SPP',
+    period: 'Desember 2026',
+    billAmount: 250000,
+    paidAmount: 250000,
+    remainingAfter: 0,
+    paymentMethod: 'Tunai',
+    notes: '',
+    officerName: 'Admin',
+    officerId: 'u1',
+    status: 'Lunas',
+    receiptNumber: 'KWT-C1',
+    createdAt: '2026-12-05T00:00:00Z',
+  };
+  const exp: ExpenseTransaction = {
+    id: 'exp-c1',
+    txNumber: 'KLR-C1',
+    txDate: '2026-12-05',
+    category: 'Operasional',
+    recipientName: 'PLN',
+    description: 'Listrik',
+    amount: 100000,
+    paymentMethod: 'Tunai',
+    fundingSource: 'Kas Utama Sekolah',
+    officerName: 'Admin',
+    officerId: 'u1',
+    notes: '',
+    status: 'Sah',
+    createdAt: '2026-12-05T00:00:00Z',
+  };
+  const adj: CashAdjustment = {
+    id: 'adj-c1',
+    adjNumber: 'KOR-C1',
+    adjDate: '2026-12-01',
+    type: 'Saldo Awal',
+    signedAmount: 1000000,
+    reason: 'Saldo Awal',
+    notes: '',
+    officerId: 'u1',
+    officerName: 'Admin',
+    approvedByAdmin: true,
+    createdAt: '2026-12-01T00:00:00Z',
+  };
+
+  // Clearing invoices clears recurringRules & detaches invoiceId on income
+  const clearedInv = clearFinancialCollections({
+    scope: 'invoices',
+    invoices: [invoice],
+    recurringRules: [rule],
+    incomeTransactions: [inc],
+    expenseTransactions: [exp],
+    cashAdjustments: [adj],
+  });
+  assert.equal(clearedInv.invoices.length, 0);
+  assert.equal(clearedInv.recurringRules.length, 0);
+  assert.equal(clearedInv.incomeTransactions.length, 1);
+  assert.equal(clearedInv.incomeTransactions[0].invoiceId, undefined);
+
+  // Clearing income resets invoice paidAmount back to 0
+  const clearedInc = clearFinancialCollections({
+    scope: 'income',
+    invoices: [invoice],
+    recurringRules: [rule],
+    incomeTransactions: [inc],
+    expenseTransactions: [exp],
+    cashAdjustments: [adj],
+    referenceDateIso: '2026-12-16',
+  });
+  assert.equal(clearedInc.incomeTransactions.length, 0);
+  assert.equal(clearedInc.invoices[0].paidAmount, 0);
+  assert.equal(clearedInc.invoices[0].remainingAmount, 250000);
+  assert.equal(clearedInc.invoices[0].status, 'Terlambat');
+
+  // Clearing reports empties all 5 collections
+  const clearedReports = clearFinancialCollections({
+    scope: 'reports',
+    invoices: [invoice],
+    recurringRules: [rule],
+    incomeTransactions: [inc],
+    expenseTransactions: [exp],
+    cashAdjustments: [adj],
+  });
+  assert.equal(clearedReports.invoices.length, 0);
+  assert.equal(clearedReports.recurringRules.length, 0);
+  assert.equal(clearedReports.incomeTransactions.length, 0);
+  assert.equal(clearedReports.expenseTransactions.length, 0);
+  assert.equal(clearedReports.cashAdjustments.length, 0);
+});
+

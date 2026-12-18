@@ -492,4 +492,199 @@ test('Administrator has full CRUD over Buku Induk Sekolah (students, employees, 
   }
 });
 
+test('Audit Log is Admin-only, Admin & Bendahara can edit/delete income & expenses, and only Admin can clear collections', async () => {
+  const memoryBlobs = new Map<string, string>();
+  const server = http.createServer((req, res) => {
+    const key = req.url || '/';
+    if (req.method === 'GET') {
+      const value = memoryBlobs.get(key);
+      if (!value) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json', etag: '"rev1"' });
+      res.end(value);
+      return;
+    }
+    if (req.method === 'PUT') {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        memoryBlobs.set(key, Buffer.concat(chunks).toString('utf8'));
+        res.writeHead(200, { etag: '"rev1"' });
+        res.end();
+      });
+      return;
+    }
+    res.writeHead(405);
+    res.end();
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const edgeUrl = `http://127.0.0.1:${address.port}`;
+  const encodedBlobs = Buffer.from(JSON.stringify({ url: edgeUrl, token: 'test-token' })).toString('base64');
+  const prevBlobsContext = (globalThis as { netlifyBlobsContext?: unknown }).netlifyBlobsContext;
+
+  const invoke = async (method: string, path: string, bodyObj?: unknown, token?: string) => {
+    const res = (await handler(
+      {
+        httpMethod: method,
+        path,
+        headers: {
+          host: 'siak.netlify.app',
+          'content-type': 'application/json',
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          'x-nf-site-id': 'site-clear-edit',
+          'x-nf-deploy-id': 'deploy-clear-edit',
+        },
+        blobs: encodedBlobs,
+        queryStringParameters: {},
+        body: bodyObj !== undefined ? JSON.stringify(bodyObj) : null,
+        isBase64Encoded: false,
+      },
+      {}
+    )) as { statusCode: number; body: string };
+    return { status: res.statusCode, json: JSON.parse(res.body) as Record<string, any> };
+  };
+
+  try {
+    const adminLogin = await invoke('POST', '/api/auth/login', {
+      role: 'administrator',
+      username: 'admin',
+      password: 'AdminAlIkhlash2026!',
+    });
+    const adminToken = String(adminLogin.json.token);
+
+    const bendaharaLogin = await invoke('POST', '/api/auth/login', {
+      role: 'bendahara',
+      username: 'bendahara',
+      password: 'Bendahara2026!',
+    });
+    const bendaharaToken = String(bendaharaLogin.json.token);
+
+    // 1. Audit Logs visible to Admin, empty array for Bendahara
+    const adminState = await invoke('GET', '/api/state', undefined, adminToken);
+    assert.equal(adminState.status, 200);
+    assert.ok(adminState.json.auditLogs.length > 0);
+
+    const bendaharaState = await invoke('GET', '/api/state', undefined, bendaharaToken);
+    assert.equal(bendaharaState.status, 200);
+    assert.deepEqual(bendaharaState.json.auditLogs, []);
+
+    // 2. Bendahara edits & deletes an income transaction linked to an invoice
+    const unpaidInv = bendaharaState.json.invoices.find(
+      (i: { remainingAmount: number }) => i.remainingAmount > 0
+    );
+    assert.ok(unpaidInv);
+
+    const partialPay = await invoke(
+      'POST',
+      '/api/income',
+      {
+        txDate: '2026-12-10',
+        invoiceId: unpaidInv.id,
+        studentId: unpaidInv.studentId,
+        category: unpaidInv.category,
+        period: unpaidInv.period,
+        paidAmount: 50000,
+        paymentMethod: 'Tunai',
+        notes: 'Input salah awal',
+      },
+      bendaharaToken
+    );
+    assert.equal(partialPay.status, 201);
+    const incId = String(partialPay.json.transaction.id);
+
+    const editedIncome = await invoke(
+      'PUT',
+      `/api/income/${incId}`,
+      {
+        paidAmount: unpaidInv.remainingAmount,
+        paymentMethod: 'Transfer Bank',
+        notes: 'Dikoreksi bendahara',
+      },
+      bendaharaToken
+    );
+    assert.equal(editedIncome.status, 200);
+    assert.equal(editedIncome.json.updatedInvoice.status, 'Lunas');
+    assert.equal(editedIncome.json.transaction.paymentMethod, 'Transfer Bank');
+
+    const deletedIncome = await invoke('DELETE', `/api/income/${incId}`, undefined, bendaharaToken);
+    assert.equal(deletedIncome.status, 200);
+    assert.equal(deletedIncome.json.ok, true);
+    assert.equal(deletedIncome.json.updatedInvoice.paidAmount, unpaidInv.paidAmount);
+
+    // 3. Bendahara edits & deletes an expense transaction
+    const createdExp = await invoke(
+      'POST',
+      '/api/expenses',
+      {
+        txDate: '2026-12-10',
+        category: 'Operasional',
+        recipientName: 'Toko Contoh',
+        description: 'Salah tulis',
+        amount: 45000,
+        paymentMethod: 'Tunai',
+      },
+      bendaharaToken
+    );
+    assert.equal(createdExp.status, 201);
+    const expId = String(createdExp.json.id);
+
+    const editedExp = await invoke(
+      'PUT',
+      `/api/expenses/${expId}`,
+      {
+        recipientName: 'Toko Berkah',
+        description: 'Pembelian kertas A4',
+        amount: 65000,
+        paymentMethod: 'QRIS',
+      },
+      bendaharaToken
+    );
+    assert.equal(editedExp.status, 200);
+    assert.equal(editedExp.json.amount, 65000);
+    assert.equal(editedExp.json.recipientName, 'Toko Berkah');
+
+    const deletedExp = await invoke('DELETE', `/api/expenses/${expId}`, undefined, bendaharaToken);
+    assert.equal(deletedExp.status, 200);
+    assert.equal(deletedExp.json.ok, true);
+
+    // 4. Bendahara is forbidden (403) from clearing any collection
+    const forbiddenClear = await invoke(
+      'POST',
+      '/api/admin/clear-data',
+      { scope: 'invoices' },
+      bendaharaToken
+    );
+    assert.equal(forbiddenClear.status, 403);
+
+    // 5. Admin clears invoices, income, expense, and reports cleanly
+    const clearInv = await invoke('POST', '/api/admin/clear-data', { scope: 'invoices' }, adminToken);
+    assert.equal(clearInv.status, 200);
+    const clearInc = await invoke('POST', '/api/admin/clear-data', { scope: 'income' }, adminToken);
+    assert.equal(clearInc.status, 200);
+    const clearExp = await invoke('POST', '/api/admin/clear-data', { scope: 'expense' }, adminToken);
+    assert.equal(clearExp.status, 200);
+    const clearRep = await invoke('POST', '/api/admin/clear-data', { scope: 'reports' }, adminToken);
+    assert.equal(clearRep.status, 200);
+
+    const afterClearState = await invoke('GET', '/api/state', undefined, adminToken);
+    assert.equal(afterClearState.status, 200);
+    assert.equal(afterClearState.json.invoices.length, 0);
+    assert.equal(afterClearState.json.incomeTransactions.length, 0);
+    assert.equal(afterClearState.json.expenseTransactions.length, 0);
+    assert.equal(afterClearState.json.cashAdjustments.length, 0);
+    assert.ok(afterClearState.json.students.length > 0);
+    assert.ok(afterClearState.json.auditLogs.length > 0);
+  } finally {
+    (globalThis as { netlifyBlobsContext?: unknown }).netlifyBlobsContext = prevBlobsContext;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+
 
