@@ -2445,3 +2445,127 @@ export function validateUserDeleteOrDemote(params: {
   return { ok: true };
 }
 
+export function validateStudentDeletion(params: {
+  student: Pick<Student, 'id' | 'fullName' | 'nisn'>;
+  invoices: Array<Pick<Invoice, 'id' | 'studentId' | 'invoiceNumber' | 'paidAmount'>>;
+  incomeTransactions: Array<Pick<IncomeTransaction, 'id' | 'studentId' | 'status' | 'paidAmount'>>;
+  cascadeUnpaidInvoices?: boolean;
+}):
+  | {
+      ok: true;
+      unpaidInvoiceIds: string[];
+    }
+  | {
+      ok: false;
+      reason: 'has_payments' | 'has_unpaid_invoices';
+      error: string;
+      unpaidCount: number;
+    } {
+  const { student, invoices, incomeTransactions, cascadeUnpaidInvoices = false } = params;
+
+  const hasValidPayments = incomeTransactions.some(
+    (tx) => tx.studentId === student.id && tx.status !== 'Dibatalkan'
+  );
+  const hasPaidInvoices = invoices.some(
+    (inv) => inv.studentId === student.id && toSafeIntegerRupiah(inv.paidAmount) > 0
+  );
+
+  if (hasValidPayments || hasPaidInvoices) {
+    return {
+      ok: false,
+      reason: 'has_payments',
+      unpaidCount: 0,
+      error: `Siswa ${student.fullName} sudah memiliki riwayat pembayaran atau tagihan yang terbayar. Ubah status menjadi Lulus/Pindah/Nonaktif atau batalkan transaksi terkait terlebih dahulu demi keutuhan pembukuan.`,
+    };
+  }
+
+  const unpaidInvoices = invoices.filter(
+    (inv) => inv.studentId === student.id && toSafeIntegerRupiah(inv.paidAmount) <= 0
+  );
+  if (unpaidInvoices.length > 0 && !cascadeUnpaidInvoices) {
+    return {
+      ok: false,
+      reason: 'has_unpaid_invoices',
+      unpaidCount: unpaidInvoices.length,
+      error: `Siswa ${student.fullName} masih memiliki ${unpaidInvoices.length} tagihan belum dibayar. Centang konfirmasi penghapusan tagihan terkait untuk menghapus permanen.`,
+    };
+  }
+
+  return {
+    ok: true,
+    unpaidInvoiceIds: unpaidInvoices.map((inv) => inv.id),
+  };
+}
+
+export function dedupeCleanStringList(items: unknown[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of items) {
+    const trimmed = String(raw ?? '').trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+export function mutateStringMasterList(params: {
+  items: string[];
+  action: 'add' | 'edit' | 'delete';
+  value?: string;
+  targetValue?: string;
+  nextValue?: string;
+  label: string;
+}): { ok: true; items: string[] } | { ok: false; error: string } {
+  const label = params.label.trim() || 'item';
+  const current = dedupeCleanStringList(params.items);
+
+  if (params.action === 'add') {
+    const clean = String(params.value ?? '').trim();
+    if (!clean) {
+      return { ok: false, error: `Nama ${label} tidak boleh kosong.` };
+    }
+    if (current.some((item) => item.toLowerCase() === clean.toLowerCase())) {
+      return { ok: false, error: `Data ${label} "${clean}" sudah terdaftar.` };
+    }
+    return { ok: true, items: [...current, clean] };
+  }
+
+  if (params.action === 'edit') {
+    const target = String(params.targetValue ?? '').trim();
+    const cleanNext = String(params.nextValue ?? '').trim();
+    const idx = current.findIndex((item) => item === target);
+    if (idx === -1) {
+      return { ok: false, error: `Data ${label} yang dipilih tidak ditemukan.` };
+    }
+    if (!cleanNext) {
+      return { ok: false, error: `Nama ${label} baru tidak boleh kosong.` };
+    }
+    if (
+      current.some(
+        (item, i) => i !== idx && item.toLowerCase() === cleanNext.toLowerCase()
+      )
+    ) {
+      return { ok: false, error: `Data ${label} "${cleanNext}" sudah terdaftar.` };
+    }
+    const nextList = [...current];
+    nextList[idx] = cleanNext;
+    return { ok: true, items: nextList };
+  }
+
+  const target = String(params.targetValue ?? '').trim();
+  const idx = current.findIndex((item) => item === target);
+  if (idx === -1) {
+    return { ok: false, error: `Data ${label} yang dipilih tidak ditemukan.` };
+  }
+  if (current.length <= 1) {
+    return { ok: false, error: `Minimal harus tersisa satu ${label} aktif.` };
+  }
+  return {
+    ok: true,
+    items: current.filter((_, i) => i !== idx),
+  };
+}
+

@@ -27,12 +27,14 @@ import {
   getAvailableGradeLevels,
   hasDuplicateInvoice,
   listAcademicYearSppMonths,
+  mutateStringMasterList,
   normalizeWhatsAppNumber,
   prepareFullAcademicYearSppInvoices,
   resolveSppYearMonth,
   safeReadJson,
   splitOpenInvoicesByDueStatus,
   validateInvoiceDeletion,
+  validateStudentDeletion,
   validateUserAccountPayload,
   validateUserDeleteOrDemote,
 } from './finance';
@@ -1426,6 +1428,143 @@ test('validateUserDeleteOrDemote protects self-account and the last active admin
   assert.equal(demoteSecond.ok, true);
 });
 
+test('validateStudentDeletion blocks paid history, requires cascade for unpaid bills, and allows clean deletion', () => {
+  const student = makeTestStudent('stu-del-1', 'Rafa Azhar', '2A');
 
+  const paidInvoice: Invoice = {
+    id: 'inv-paid-1',
+    invoiceNumber: 'TAG-001',
+    studentId: student.id,
+    studentName: student.fullName,
+    nisn: student.nisn,
+    className: '2A',
+    category: 'SPP',
+    period: 'Juli 2026',
+    academicYear: '2026/2027',
+    semester: 'Ganjil',
+    totalAmount: 250000,
+    paidAmount: 100000,
+    remainingAmount: 150000,
+    dueDate: '2026-07-10',
+    status: 'Dibayar Sebagian',
+    createdBy: 'Admin',
+    createdAt: '2026-07-01T00:00:00Z',
+    updatedAt: '2026-07-05T00:00:00Z',
+  };
 
+  const unpaidInvoice: Invoice = {
+    ...paidInvoice,
+    id: 'inv-unpaid-1',
+    invoiceNumber: 'TAG-002',
+    paidAmount: 0,
+    remainingAmount: 250000,
+    status: 'Belum Dibayar',
+  };
 
+  // Blocked if student has paid invoice
+  const blockedPaid = validateStudentDeletion({
+    student,
+    invoices: [paidInvoice],
+    incomeTransactions: [],
+  });
+  assert.equal(blockedPaid.ok, false);
+  if (!blockedPaid.ok) {
+    assert.equal(blockedPaid.reason, 'has_payments');
+  }
+
+  // Requires cascade confirmation if unpaid invoice exists
+  const needsCascade = validateStudentDeletion({
+    student,
+    invoices: [unpaidInvoice],
+    incomeTransactions: [],
+    cascadeUnpaidInvoices: false,
+  });
+  assert.equal(needsCascade.ok, false);
+  if (!needsCascade.ok) {
+    assert.equal(needsCascade.reason, 'has_unpaid_invoices');
+    assert.equal(needsCascade.unpaidCount, 1);
+  }
+
+  // Allowed when cascadeUnpaidInvoices is true (or cancelled tx only)
+  const cancelledTx: IncomeTransaction = {
+    id: 'tx-c-1',
+    txNumber: 'MSK-C1',
+    txDate: '2026-07-05',
+    studentId: student.id,
+    studentName: student.fullName,
+    category: 'SPP',
+    period: 'Juli 2026',
+    billAmount: 250000,
+    paidAmount: 100000,
+    remainingAfter: 150000,
+    paymentMethod: 'Tunai',
+    notes: '',
+    officerName: 'Bendahara',
+    officerId: 'u2',
+    status: 'Dibatalkan',
+    receiptNumber: 'KWT-C1',
+    createdAt: '2026-07-05T00:00:00Z',
+  };
+
+  const allowedCascade = validateStudentDeletion({
+    student,
+    invoices: [unpaidInvoice],
+    incomeTransactions: [cancelledTx],
+    cascadeUnpaidInvoices: true,
+  });
+  assert.equal(allowedCascade.ok, true);
+  if (allowedCascade.ok) {
+    assert.deepEqual(allowedCascade.unpaidInvoiceIds, ['inv-unpaid-1']);
+  }
+});
+
+test('mutateStringMasterList supports add, edit, delete with duplicate and non-empty safeguards', () => {
+  const classes = ['1A', '2A'];
+
+  const added = mutateStringMasterList({
+    items: classes,
+    action: 'add',
+    value: '3A',
+    label: 'kelas',
+  });
+  assert.equal(added.ok, true);
+  if (!added.ok) return;
+  assert.deepEqual(added.items, ['1A', '2A', '3A']);
+
+  const dup = mutateStringMasterList({
+    items: added.items,
+    action: 'add',
+    value: ' 2a ',
+    label: 'kelas',
+  });
+  assert.equal(dup.ok, false);
+
+  const edited = mutateStringMasterList({
+    items: added.items,
+    action: 'edit',
+    targetValue: '3A',
+    nextValue: '3B',
+    label: 'kelas',
+  });
+  assert.equal(edited.ok, true);
+  if (!edited.ok) return;
+  assert.deepEqual(edited.items, ['1A', '2A', '3B']);
+
+  const deleted = mutateStringMasterList({
+    items: ['1A', '2A'],
+    action: 'delete',
+    targetValue: '2A',
+    label: 'kelas',
+  });
+  assert.equal(deleted.ok, true);
+  if (!deleted.ok) return;
+  assert.deepEqual(deleted.items, ['1A']);
+
+  const deleteLast = mutateStringMasterList({
+    items: ['1A'],
+    action: 'delete',
+    targetValue: '1A',
+    label: 'kelas',
+  });
+  assert.equal(deleteLast.ok, false);
+});

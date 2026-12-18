@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
   Contact,
   Download,
   KeyRound,
   Plus,
   Printer,
+  RotateCcw,
   Search,
+  Trash2,
   Upload,
   UserCheck,
   UserX,
@@ -21,8 +24,9 @@ import type {
   UserAccount,
 } from '../types';
 import { exportRowsToExcel, parseStudentsExcelFile } from '../utils/exportUtils';
-import { safeReadJson } from '../utils/finance';
+import { safeReadJson, validateStudentDeletion } from '../utils/finance';
 import { fetchGoogleContacts, type GoogleContactPerson } from '../lib/workspaceApi';
+import { SchoolMasterListsSection } from './SchoolMasterListsSection';
 
 interface BukuIndukViewProps {
   state: AppDatabaseState;
@@ -51,8 +55,18 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
   // Modals
   const [showStudentForm, setShowStudentForm] = useState(false);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
+  const [deleteStudentTarget, setDeleteStudentTarget] = useState<Student | null>(null);
+  const [cascadeUnpaidInvoices, setCascadeUnpaidInvoices] = useState(false);
+  const [deletingStudent, setDeletingStudent] = useState(false);
+
   const [showEmployeeForm, setShowEmployeeForm] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
+  const [deleteEmployeeTarget, setDeleteEmployeeTarget] = useState<Employee | null>(null);
+  const [deletingEmployee, setDeletingEmployee] = useState(false);
+
+  const [confirmResetSchool, setConfirmResetSchool] = useState(false);
+  const [resettingSchool, setResettingSchool] = useState(false);
+
   const [resetModalUser, setResetModalUser] = useState<UserAccount | null>(null);
   const [newPassword, setNewPassword] = useState('');
 
@@ -103,18 +117,39 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
   }, [state.schoolProfile]);
 
   useEffect(() => {
-    if (!showStudentForm && !showEmployeeForm && !resetModalUser && !contactsModalTarget) return;
+    if (
+      !showStudentForm &&
+      !showEmployeeForm &&
+      !resetModalUser &&
+      !contactsModalTarget &&
+      !deleteStudentTarget &&
+      !deleteEmployeeTarget &&
+      !confirmResetSchool
+    ) {
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setShowStudentForm(false);
         setShowEmployeeForm(false);
         setResetModalUser(null);
         setContactsModalTarget(null);
+        setDeleteStudentTarget(null);
+        setDeleteEmployeeTarget(null);
+        setConfirmResetSchool(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showStudentForm, showEmployeeForm, resetModalUser, contactsModalTarget]);
+  }, [
+    showStudentForm,
+    showEmployeeForm,
+    resetModalUser,
+    contactsModalTarget,
+    deleteStudentTarget,
+    deleteEmployeeTarget,
+    confirmResetSchool,
+  ]);
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -164,6 +199,26 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
       onNotify('error', err instanceof Error ? err.message : 'Gagal menyimpan.');
     } finally {
       setSavingSchool(false);
+    }
+  };
+
+  const handleConfirmResetSchool = async () => {
+    if (!isAdmin) return;
+    setResettingSchool(true);
+    try {
+      const res = await fetch('/api/school-profile/reset', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await safeReadJson(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal mereset identitas sekolah.');
+      setConfirmResetSchool(false);
+      await onRefresh();
+      onNotify('success', 'Identitas sekolah & kop surat dikembalikan ke pengaturan standar.');
+    } catch (err: unknown) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal mereset identitas sekolah.');
+    } finally {
+      setResettingSchool(false);
     }
   };
 
@@ -252,6 +307,45 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
       );
     } catch (err: unknown) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal menyimpan siswa.');
+    }
+  };
+
+  const studentDeleteAnalysis = useMemo(() => {
+    if (!deleteStudentTarget) return null;
+    return validateStudentDeletion({
+      student: deleteStudentTarget,
+      invoices: state.invoices,
+      incomeTransactions: state.incomeTransactions,
+      cascadeUnpaidInvoices,
+    });
+  }, [deleteStudentTarget, state.invoices, state.incomeTransactions, cascadeUnpaidInvoices]);
+
+  const openDeleteStudent = (s: Student) => {
+    setCascadeUnpaidInvoices(false);
+    setDeleteStudentTarget(s);
+  };
+
+  const handleConfirmDeleteStudent = async () => {
+    if (!isAdmin || !deleteStudentTarget) return;
+    setDeletingStudent(true);
+    try {
+      const res = await fetch(
+        `/api/students/${deleteStudentTarget.id}?cascade=${cascadeUnpaidInvoices ? 'true' : 'false'}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      const data = await safeReadJson(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal menghapus data siswa.');
+      const deletedName = deleteStudentTarget.fullName;
+      setDeleteStudentTarget(null);
+      await onRefresh();
+      onNotify('success', `Data siswa ${deletedName} beserta akun loginnya berhasil dihapus.`);
+    } catch (err: unknown) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal menghapus data siswa.');
+    } finally {
+      setDeletingStudent(false);
     }
   };
 
@@ -368,6 +462,27 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
       onNotify('success', `Status pegawai ${emp.fullName} diperbarui.`);
     } catch (err: unknown) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal memperbarui status.');
+    }
+  };
+
+  const handleConfirmDeleteEmployee = async () => {
+    if (!isAdmin || !deleteEmployeeTarget) return;
+    setDeletingEmployee(true);
+    try {
+      const res = await fetch(`/api/employees/${deleteEmployeeTarget.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await safeReadJson(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal menghapus data pegawai.');
+      const deletedName = deleteEmployeeTarget.fullName;
+      setDeleteEmployeeTarget(null);
+      await onRefresh();
+      onNotify('success', `Data pegawai ${deletedName} berhasil dihapus.`);
+    } catch (err: unknown) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal menghapus data pegawai.');
+    } finally {
+      setDeletingEmployee(false);
     }
   };
 
@@ -702,6 +817,17 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
                                 </button>
                               </>
                             )}
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                aria-label={`Hapus siswa ${s.fullName}`}
+                                onClick={() => openDeleteStudent(s)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-rose-200 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Hapus
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -736,6 +862,16 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
                   >
                     Edit Data
                   </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      aria-label={`Hapus siswa ${s.fullName}`}
+                      onClick={() => openDeleteStudent(s)}
+                      className="px-3.5 py-2 rounded-lg border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                    >
+                      Hapus
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -849,7 +985,7 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
                       </span>
                     </td>
                     {isAdmin && (
-                      <td className="py-3 px-4 text-right space-x-2">
+                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
                         <button
                           type="button"
                           onClick={() => {
@@ -875,6 +1011,15 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
                           className="px-2.5 py-1 rounded border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
                         >
                           {emp.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Hapus pegawai ${emp.fullName}`}
+                          onClick={() => setDeleteEmployeeTarget(emp)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-rose-200 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Hapus
                         </button>
                       </td>
                     )}
@@ -1091,15 +1236,27 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
                   className="w-16 h-16 rounded-xl border border-slate-200 object-contain p-1 bg-white"
                 />
                 {isAdmin && (
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) handleImageUpload(f, 'logoUrl');
-                    }}
-                    className="text-xs text-slate-600"
-                  />
+                  <div className="space-y-1.5">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleImageUpload(f, 'logoUrl');
+                      }}
+                      className="text-xs text-slate-600 block"
+                    />
+                    {schoolForm.logoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setSchoolForm((prev) => ({ ...prev, logoUrl: '' }))}
+                        className="inline-flex items-center gap-1 rounded border border-rose-200 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        Hapus Logo Kustom
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
@@ -1117,22 +1274,42 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
                   />
                 )}
                 {isAdmin && (
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) handleImageUpload(f, 'letterheadUrl');
-                    }}
-                    className="text-xs text-slate-600"
-                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleImageUpload(f, 'letterheadUrl');
+                      }}
+                      className="text-xs text-slate-600"
+                    />
+                    {schoolForm.letterheadUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setSchoolForm((prev) => ({ ...prev, letterheadUrl: '' }))}
+                        className="inline-flex items-center gap-1 rounded border border-rose-200 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        Hapus Kop Surat
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
           </div>
 
           {isAdmin && (
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setConfirmResetSchool(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset Identitas ke Standar
+              </button>
               <button
                 type="submit"
                 disabled={savingSchool}
@@ -1143,6 +1320,19 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
             </div>
           )}
         </form>
+      )}
+
+      {activeTab === 'school' && (
+        <SchoolMasterListsSection
+          classes={state.settings.classes}
+          academicYears={state.settings.academicYears}
+          activeAcademicYear={state.schoolProfile.activeAcademicYear}
+          students={state.students}
+          isAdmin={isAdmin}
+          token={token}
+          onRefresh={onRefresh}
+          onNotify={onNotify}
+        />
       )}
 
       {/* MODAL: STUDENT FORM */}
@@ -1247,6 +1437,33 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
                   <option value="Lulus">Lulus</option>
                   <option value="Pindah">Pindah</option>
                   <option value="Nonaktif">Nonaktif</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Tahun Masuk</label>
+                <input
+                  type="text"
+                  value={stuForm.entryYear}
+                  onChange={(e) => setStuForm({ ...stuForm, entryYear: e.target.value })}
+                  placeholder="2026"
+                  className="w-full h-10 rounded-lg border border-slate-300 px-3 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Tahun Pelajaran</label>
+                <select
+                  value={stuForm.academicYear}
+                  onChange={(e) => setStuForm({ ...stuForm, academicYear: e.target.value })}
+                  className="w-full h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                >
+                  {state.settings.academicYears.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                  {!state.settings.academicYears.includes(stuForm.academicYear) && (
+                    <option value={stuForm.academicYear}>{stuForm.academicYear}</option>
+                  )}
                 </select>
               </div>
               <div>
@@ -1423,6 +1640,16 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
                   className="w-full h-10 rounded-lg border border-slate-300 px-3 text-sm"
                 />
               </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Catatan Kepegawaian</label>
+                <input
+                  type="text"
+                  value={empForm.notes}
+                  onChange={(e) => setEmpForm({ ...empForm, notes: e.target.value })}
+                  placeholder="Catatan SK, bidang tugas, atau sertifikasi..."
+                  className="w-full h-10 rounded-lg border border-slate-300 px-3 text-sm"
+                />
+              </div>
               <div className="flex justify-end gap-2 pt-3">
                 <button
                   type="button"
@@ -1550,6 +1777,197 @@ export const BukuIndukView: React.FC<BukuIndukViewProps> = ({
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: KONFIRMASI HAPUS SISWA */}
+      {deleteStudentTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingStudent) setDeleteStudentTarget(null);
+          }}
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-lg bg-rose-50 text-rose-700">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Hapus Data Siswa?</h3>
+                  <p className="text-xs text-slate-500">
+                    {deleteStudentTarget.fullName} · NISN {deleteStudentTarget.nisn}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup konfirmasi hapus siswa"
+                disabled={deletingStudent}
+                onClick={() => setDeleteStudentTarget(null)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {studentDeleteAnalysis && !studentDeleteAnalysis.ok && studentDeleteAnalysis.reason === 'has_payments' ? (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 leading-relaxed">
+                {studentDeleteAnalysis.error}
+              </div>
+            ) : (
+              <>
+                <p className="text-sm text-slate-700 leading-relaxed">
+                  Data siswa <span className="font-semibold">{deleteStudentTarget.fullName}</span> dan akun login siswanya akan dihapus permanen dari Buku Induk Sekolah.
+                </p>
+                {studentDeleteAnalysis && !studentDeleteAnalysis.ok && studentDeleteAnalysis.reason === 'has_unpaid_invoices' && (
+                  <label className="flex items-start gap-2.5 rounded-lg border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-900 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cascadeUnpaidInvoices}
+                      onChange={(e) => setCascadeUnpaidInvoices(e.target.checked)}
+                      className="mt-0.5 rounded border-rose-300 text-rose-700 focus:ring-rose-600"
+                    />
+                    <span>
+                      Siswa ini memiliki <strong>{studentDeleteAnalysis.unpaidCount} tagihan belum dibayar</strong>. Centang untuk ikut menghapus tagihan yang belum dibayar tersebut.
+                    </span>
+                  </label>
+                )}
+              </>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deletingStudent}
+                onClick={() => setDeleteStudentTarget(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={
+                  deletingStudent ||
+                  !studentDeleteAnalysis ||
+                  !studentDeleteAnalysis.ok
+                }
+                onClick={handleConfirmDeleteStudent}
+                className="rounded-lg bg-rose-700 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
+              >
+                {deletingStudent ? 'Menghapus...' : 'Ya, Hapus Siswa'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: KONFIRMASI HAPUS PEGAWAI */}
+      {deleteEmployeeTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingEmployee) setDeleteEmployeeTarget(null);
+          }}
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-lg bg-rose-50 text-rose-700">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Hapus Data Pegawai?</h3>
+                  <p className="text-xs text-slate-500">
+                    {deleteEmployeeTarget.fullName} · {deleteEmployeeTarget.position}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup konfirmasi hapus pegawai"
+                disabled={deletingEmployee}
+                onClick={() => setDeleteEmployeeTarget(null)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <p className="text-sm text-slate-700 leading-relaxed">
+              Apakah Anda yakin ingin menghapus data pegawai{' '}
+              <span className="font-semibold">{deleteEmployeeTarget.fullName}</span> secara permanen dari Buku Induk?
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deletingEmployee}
+                onClick={() => setDeleteEmployeeTarget(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deletingEmployee}
+                onClick={handleConfirmDeleteEmployee}
+                className="rounded-lg bg-rose-700 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
+              >
+                {deletingEmployee ? 'Menghapus...' : 'Ya, Hapus Pegawai'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: KONFIRMASI RESET IDENTITAS SEKOLAH */}
+      {confirmResetSchool && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !resettingSchool) setConfirmResetSchool(false);
+          }}
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-lg bg-rose-50 text-rose-700">
+                  <RotateCcw className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Reset Identitas Sekolah?</h3>
+                  <p className="text-xs text-slate-500">Pengaturan profil, logo kustom, dan kop surat akan kembali ke standar.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup konfirmasi reset identitas sekolah"
+                disabled={resettingSchool}
+                onClick={() => setConfirmResetSchool(false)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={resettingSchool}
+                onClick={() => setConfirmResetSchool(false)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={resettingSchool}
+                onClick={handleConfirmResetSchool}
+                className="rounded-lg bg-rose-700 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
+              >
+                {resettingSchool ? 'Mereset...' : 'Ya, Reset ke Standar'}
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -294,3 +294,202 @@ test('Administrator can create, edit, delete users, restore currentUser from /ap
   }
 });
 
+test('Administrator has full CRUD over Buku Induk Sekolah (students, employees, classes, academicYears, schoolProfile reset)', async () => {
+  const memoryBlobs = new Map<string, string>();
+  const server = http.createServer((req, res) => {
+    const key = req.url || '/';
+    if (req.method === 'GET') {
+      const value = memoryBlobs.get(key);
+      if (!value) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json', etag: '"rev1"' });
+      res.end(value);
+      return;
+    }
+    if (req.method === 'PUT') {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        memoryBlobs.set(key, Buffer.concat(chunks).toString('utf8'));
+        res.writeHead(200, { etag: '"rev1"' });
+        res.end();
+      });
+      return;
+    }
+    res.writeHead(405);
+    res.end();
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const edgeUrl = `http://127.0.0.1:${address.port}`;
+  const encodedBlobs = Buffer.from(JSON.stringify({ url: edgeUrl, token: 'test-token' })).toString('base64');
+  const prevBlobsContext = (globalThis as { netlifyBlobsContext?: unknown }).netlifyBlobsContext;
+
+  const invoke = async (method: string, path: string, bodyObj?: unknown, token?: string) => {
+    const [rawPath, rawQuery] = path.split('?');
+    const queryStringParameters = rawQuery
+      ? Object.fromEntries(new URLSearchParams(rawQuery).entries())
+      : {};
+    const res = (await handler(
+      {
+        httpMethod: method,
+        path: rawPath,
+        headers: {
+          host: 'siak.netlify.app',
+          'content-type': 'application/json',
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          'x-nf-site-id': 'site-buku-induk',
+          'x-nf-deploy-id': 'deploy-buku-induk',
+        },
+        blobs: encodedBlobs,
+        queryStringParameters,
+        body: bodyObj !== undefined ? JSON.stringify(bodyObj) : null,
+        isBase64Encoded: false,
+      },
+      {}
+    )) as { statusCode: number; body: string };
+    return { status: res.statusCode, json: JSON.parse(res.body) as Record<string, any> };
+  };
+
+  try {
+    const adminLogin = await invoke('POST', '/api/auth/login', {
+      role: 'administrator',
+      username: 'admin',
+      password: 'AdminAlIkhlash2026!',
+    });
+    const adminToken = String(adminLogin.json.token);
+
+    const bendaharaLogin = await invoke('POST', '/api/auth/login', {
+      role: 'bendahara',
+      username: 'bendahara',
+      password: 'Bendahara2026!',
+    });
+    const bendaharaToken = String(bendaharaLogin.json.token);
+
+    // 1. Employee CRUD (create -> edit to Kontrak + notes -> bendahara delete denied -> admin delete ok)
+    const createdEmp = await invoke(
+      'POST',
+      '/api/employees',
+      {
+        nip: '19990101',
+        fullName: 'Ustadz Hasan Basri',
+        position: 'Guru Tahfidz',
+        phone: '081234567890',
+        employmentStatus: 'Tetap',
+        notes: 'SK Awal',
+      },
+      adminToken
+    );
+    assert.equal(createdEmp.status, 201);
+    const empId = String(createdEmp.json.id);
+
+    const updatedEmp = await invoke(
+      'PUT',
+      `/api/employees/${empId}`,
+      {
+        employmentStatus: 'Kontrak',
+        notes: 'Diperpanjang 1 tahun',
+      },
+      adminToken
+    );
+    assert.equal(updatedEmp.status, 200);
+    assert.equal(updatedEmp.json.employmentStatus, 'Kontrak');
+    assert.equal(updatedEmp.json.notes, 'Diperpanjang 1 tahun');
+
+    const empDelForbidden = await invoke('DELETE', `/api/employees/${empId}`, undefined, bendaharaToken);
+    assert.equal(empDelForbidden.status, 403);
+
+    const empDelOk = await invoke('DELETE', `/api/employees/${empId}`, undefined, adminToken);
+    assert.equal(empDelOk.status, 200);
+    assert.equal(empDelOk.json.ok, true);
+
+    // 2. Student CRUD (create -> edit to Pindah -> bendahara delete denied -> admin delete ok with account removal)
+    const createdStu = await invoke(
+      'POST',
+      '/api/students',
+      {
+        nis: '2026999',
+        nisn: '0149999001',
+        fullName: 'Salma Khairunnisa',
+        className: '1A',
+        entryYear: '2026',
+        academicYear: '2026/2027',
+        parentWhatsapp: '08120000999',
+      },
+      adminToken
+    );
+    assert.equal(createdStu.status, 201);
+    const stuId = String(createdStu.json.student.id);
+
+    const updatedStu = await invoke(
+      'PUT',
+      `/api/students/${stuId}`,
+      {
+        status: 'Pindah',
+        entryYear: '2025',
+      },
+      adminToken
+    );
+    assert.equal(updatedStu.status, 200);
+    assert.equal(updatedStu.json.status, 'Pindah');
+    assert.equal(updatedStu.json.entryYear, '2025');
+
+    const stuDelForbidden = await invoke('DELETE', `/api/students/${stuId}`, undefined, bendaharaToken);
+    assert.equal(stuDelForbidden.status, 403);
+
+    const stuDelOk = await invoke('DELETE', `/api/students/${stuId}?cascade=true`, undefined, adminToken);
+    assert.equal(stuDelOk.status, 200);
+    assert.equal(stuDelOk.json.ok, true);
+
+    const stateAfterStuDel = await invoke('GET', '/api/state', undefined, adminToken);
+    assert.equal(
+      stateAfterStuDel.json.students.some((s: { id: string }) => s.id === stuId),
+      false
+    );
+    assert.equal(
+      stateAfterStuDel.json.users.some((u: { studentId?: string }) => u.studentId === stuId),
+      false
+    );
+
+    // 3. School profile edit & reset
+    const editedSchool = await invoke(
+      'PUT',
+      '/api/school-profile',
+      { name: 'SDIT Al Ikhlash Uji', logoUrl: 'data:image/png;base64,AAA' },
+      adminToken
+    );
+    assert.equal(editedSchool.status, 200);
+    assert.equal(editedSchool.json.name, 'SDIT Al Ikhlash Uji');
+
+    const resetSchool = await invoke('POST', '/api/school-profile/reset', {}, adminToken);
+    assert.equal(resetSchool.status, 200);
+    assert.notEqual(resetSchool.json.name, 'SDIT Al Ikhlash Uji');
+
+    // 4. Master lists (classes & academicYears) validation & rename
+    const emptyClassesErr = await invoke('PUT', '/api/settings', { classes: [] }, adminToken);
+    assert.equal(emptyClassesErr.status, 400);
+
+    const updatedClasses = await invoke(
+      'PUT',
+      '/api/settings',
+      {
+        classes: ['1A', '1B', '6C'],
+        academicYears: ['2025/2026', '2026/2027', '2027/2028'],
+      },
+      adminToken
+    );
+    assert.equal(updatedClasses.status, 200);
+    assert.ok(updatedClasses.json.classes.includes('6C'));
+    assert.ok(updatedClasses.json.academicYears.includes('2027/2028'));
+  } finally {
+    (globalThis as { netlifyBlobsContext?: unknown }).netlifyBlobsContext = prevBlobsContext;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+

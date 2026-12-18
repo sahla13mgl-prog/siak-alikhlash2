@@ -12,6 +12,7 @@ import {
   canPerformAction,
   computeCosineSimilarity,
   computeInvoiceStatus,
+  dedupeCleanStringList,
   filterStudentsByBillingScope,
   findMatchingDuplicateInvoice,
   formatRupiah,
@@ -21,6 +22,7 @@ import {
   prepareFullAcademicYearSppInvoices,
   toSafeIntegerRupiah,
   validateInvoiceDeletion,
+  validateStudentDeletion,
   validateUserAccountPayload,
   validateUserDeleteOrDemote,
   type PermissionAction,
@@ -36,7 +38,12 @@ import {
   resetDatabaseToSeed,
   withStoreTransaction,
 } from './src/server/store.ts';
-import { hashPassword, verifyPassword, type PersistedDatabase } from './src/server/seedData.ts';
+import {
+  createInitialSeedDatabase,
+  hashPassword,
+  verifyPassword,
+  type PersistedDatabase,
+} from './src/server/seedData.ts';
 import type {
   AppDatabaseState,
   AuditLog,
@@ -707,6 +714,34 @@ export function createApiApp(options?: { isServerless?: boolean }) {
     }
   );
 
+  app.post(
+    '/api/school-profile/reset',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      if (req.authUser!.role !== 'administrator') {
+        res.status(403).json({ error: 'Hanya Administrator yang dapat mereset identitas sekolah.' });
+        return;
+      }
+      const updated = await withStoreTransaction((db) => {
+        const defaults = createInitialSeedDatabase().schoolProfile;
+        db.schoolProfile = {
+          ...defaults,
+          updatedAt: new Date().toISOString(),
+        };
+        appendAudit(
+          db,
+          req.authUser!,
+          'RESET_IDENTITAS_SEKOLAH',
+          'school_profile',
+          'default',
+          `Mereset identitas & kop surat sekolah ke pengaturan standar (${db.schoolProfile.name}).`
+        );
+        return db.schoolProfile;
+      });
+      res.json(updated);
+    }
+  );
+
   // Employees CRUD
   app.post(
     '/api/employees',
@@ -775,6 +810,7 @@ export function createApiApp(options?: { isServerless?: boolean }) {
           phone: body.phone !== undefined ? String(body.phone).trim() : prev.phone,
           employmentStatus:
             body.employmentStatus === 'Tetap' ||
+            body.employmentStatus === 'Kontrak' ||
             body.employmentStatus === 'Honorer' ||
             body.employmentStatus === 'Nonaktif'
               ? body.employmentStatus
@@ -798,6 +834,38 @@ export function createApiApp(options?: { isServerless?: boolean }) {
         return;
       }
       res.json(updated);
+    }
+  );
+
+  app.delete(
+    '/api/employees/:id',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      if (req.authUser!.role !== 'administrator') {
+        res.status(403).json({ error: 'Hanya Administrator yang dapat menghapus data pegawai.' });
+        return;
+      }
+      const { id } = req.params;
+      const removed = await withStoreTransaction((db) => {
+        const idx = db.employees.findIndex((e) => e.id === id);
+        if (idx === -1) return null;
+        const target = db.employees[idx];
+        db.employees.splice(idx, 1);
+        appendAudit(
+          db,
+          req.authUser!,
+          'HAPUS_PEGAWAI',
+          'employees',
+          id,
+          `Menghapus data pegawai ${target.fullName} (${target.position})`
+        );
+        return { ok: true, id };
+      });
+      if (!removed) {
+        res.status(404).json({ error: 'Pegawai tidak ditemukan.' });
+        return;
+      }
+      res.json(removed);
     }
   );
 
@@ -1010,7 +1078,10 @@ export function createApiApp(options?: { isServerless?: boolean }) {
           const nextClassName =
             body.className !== undefined ? String(body.className).trim() : prev.className;
           const nextStatus: Student['status'] =
-            body.status === 'Aktif' || body.status === 'Lulus' || body.status === 'Nonaktif'
+            body.status === 'Aktif' ||
+            body.status === 'Lulus' ||
+            body.status === 'Pindah' ||
+            body.status === 'Nonaktif'
               ? body.status
               : prev.status;
 
@@ -1089,6 +1160,82 @@ export function createApiApp(options?: { isServerless?: boolean }) {
         res.json(updated);
       } catch (err: unknown) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal memperbarui siswa.' });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/students/:id',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      if (req.authUser!.role !== 'administrator') {
+        res.status(403).json({ error: 'Hanya Administrator yang dapat menghapus data siswa.' });
+        return;
+      }
+      const { id } = req.params;
+      const cascadeUnpaidInvoices =
+        req.query.cascade === 'true' || Boolean(req.body?.cascadeUnpaidInvoices);
+
+      try {
+        const result = await withStoreTransaction((db) => {
+          const idx = db.students.findIndex((s) => s.id === id);
+          if (idx === -1) {
+            return { notFound: true as const };
+          }
+          const target = db.students[idx];
+          const check = validateStudentDeletion({
+            student: target,
+            invoices: db.invoices,
+            incomeTransactions: db.incomeTransactions,
+            cascadeUnpaidInvoices,
+          });
+          if (!check.ok) {
+            return { blocked: true as const, check };
+          }
+
+          db.students.splice(idx, 1);
+
+          let removedUnpaidCount = 0;
+          if (check.unpaidInvoiceIds.length > 0) {
+            const removeSet = new Set(check.unpaidInvoiceIds);
+            const beforeLen = db.invoices.length;
+            db.invoices = db.invoices.filter((inv) => !removeSet.has(inv.id));
+            removedUnpaidCount = beforeLen - db.invoices.length;
+          }
+
+          db.storedUsers = db.storedUsers.filter((u) => u.studentId !== id);
+          db.users = db.users.filter((u) => u.studentId !== id);
+          db.notifications = db.notifications.filter((n) => n.targetStudentId !== id);
+
+          appendAudit(
+            db,
+            req.authUser!,
+            'HAPUS_SISWA',
+            'students',
+            id,
+            `Menghapus data siswa ${target.fullName} (NISN ${target.nisn}) beserta akun login${
+              removedUnpaidCount > 0 ? ` dan ${removedUnpaidCount} tagihan belum dibayar` : ''
+            }.`
+          );
+
+          return { ok: true as const, id, removedUnpaidCount };
+        });
+
+        if ('notFound' in result && result.notFound) {
+          res.status(404).json({ error: 'Siswa tidak ditemukan.' });
+          return;
+        }
+        if ('blocked' in result && result.blocked && result.check) {
+          res.status(400).json({
+            error: result.check.error,
+            reason: result.check.reason,
+            unpaidCount: result.check.unpaidCount,
+          });
+          return;
+        }
+        res.json(result);
+      } catch (err: unknown) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menghapus siswa.' });
       }
     }
   );
@@ -2777,19 +2924,83 @@ export function createApiApp(options?: { isServerless?: boolean }) {
     requirePermission('settings', 'write'),
     async (req: AuthenticatedRequest, res) => {
       const body = (req.body || {}) as Record<string, unknown>;
+      if (body.classes !== undefined) {
+        const cleanedClasses = Array.isArray(body.classes) ? dedupeCleanStringList(body.classes) : [];
+        if (cleanedClasses.length === 0) {
+          res.status(400).json({ error: 'Minimal harus tersisa satu kelas aktif.' });
+          return;
+        }
+      }
+      if (body.academicYears !== undefined) {
+        const cleanedYears = Array.isArray(body.academicYears)
+          ? dedupeCleanStringList(body.academicYears)
+          : [];
+        if (cleanedYears.length === 0) {
+          res.status(400).json({ error: 'Minimal harus tersisa satu tahun pelajaran aktif.' });
+          return;
+        }
+      }
+
       const updated = await withStoreTransaction((db) => {
         const prev = db.settings;
-        const cleanStringList = (val: unknown, fallback: string[]) =>
-          Array.isArray(val)
-            ? val.map((item) => String(item).trim()).filter(Boolean)
-            : fallback;
+        const cleanStringList = (val: unknown, fallback: string[]) => {
+          if (!Array.isArray(val)) return fallback;
+          const cleaned = dedupeCleanStringList(val);
+          return cleaned.length > 0 ? cleaned : fallback;
+        };
+
+        const nextClasses = cleanStringList(body.classes, prev.classes);
+        const nextAcademicYears = cleanStringList(body.academicYears, prev.academicYears);
+
+        const renameClass =
+          body.renameClass && typeof body.renameClass === 'object'
+            ? (body.renameClass as { from?: string; to?: string })
+            : null;
+        if (renameClass?.from && renameClass?.to && renameClass.from !== renameClass.to) {
+          for (const stu of db.students) {
+            if (stu.className === renameClass.from) {
+              stu.className = renameClass.to;
+            }
+          }
+          for (const inv of db.invoices) {
+            if (inv.className === renameClass.from) {
+              inv.className = renameClass.to;
+            }
+          }
+        }
+
+        const renameAcademicYear =
+          body.renameAcademicYear && typeof body.renameAcademicYear === 'object'
+            ? (body.renameAcademicYear as { from?: string; to?: string })
+            : null;
+        if (
+          renameAcademicYear?.from &&
+          renameAcademicYear?.to &&
+          renameAcademicYear.from !== renameAcademicYear.to
+        ) {
+          if (db.schoolProfile.activeAcademicYear === renameAcademicYear.from) {
+            db.schoolProfile.activeAcademicYear = renameAcademicYear.to;
+          }
+          for (const stu of db.students) {
+            if (stu.academicYear === renameAcademicYear.from) {
+              stu.academicYear = renameAcademicYear.to;
+            }
+          }
+          for (const inv of db.invoices) {
+            if (inv.academicYear === renameAcademicYear.from) {
+              inv.academicYear = renameAcademicYear.to;
+            }
+          }
+        } else if (!nextAcademicYears.includes(db.schoolProfile.activeAcademicYear)) {
+          db.schoolProfile.activeAcademicYear = nextAcademicYears[0];
+        }
 
         db.settings = {
           ...prev,
           incomeCategories: cleanStringList(body.incomeCategories, prev.incomeCategories),
           expenseCategories: cleanStringList(body.expenseCategories, prev.expenseCategories),
-          classes: cleanStringList(body.classes, prev.classes),
-          academicYears: cleanStringList(body.academicYears, prev.academicYears),
+          classes: nextClasses,
+          academicYears: nextAcademicYears,
           txPrefixIncome:
             body.txPrefixIncome !== undefined
               ? String(body.txPrefixIncome).trim() || prev.txPrefixIncome
@@ -2825,7 +3036,7 @@ export function createApiApp(options?: { isServerless?: boolean }) {
           'UBAH_PENGATURAN',
           'system_settings',
           'settings',
-          'Memperbarui pengaturan sistem dan konfigurasi template.'
+          'Memperbarui pengaturan sistem dan daftar master sekolah.'
         );
         return db.settings;
       });

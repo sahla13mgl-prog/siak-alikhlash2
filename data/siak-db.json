@@ -1969,6 +1969,149 @@
   ],
   "auditLogs": [
     {
+      "id": "aud-1797586457868-2cd474",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "UBAH_PENGATURAN",
+      "entityType": "system_settings",
+      "entityId": "settings",
+      "summary": "Memperbarui pengaturan sistem dan daftar master sekolah.",
+      "createdAt": "2026-12-18T09:34:17.868Z"
+    },
+    {
+      "id": "aud-1797586455624-734dc7",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "UBAH_PENGATURAN",
+      "entityType": "system_settings",
+      "entityId": "settings",
+      "summary": "Memperbarui pengaturan sistem dan daftar master sekolah.",
+      "createdAt": "2026-12-18T09:34:15.624Z"
+    },
+    {
+      "id": "aud-1797586448971-eb2939",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "UBAH_PENGATURAN",
+      "entityType": "system_settings",
+      "entityId": "settings",
+      "summary": "Memperbarui pengaturan sistem dan daftar master sekolah.",
+      "createdAt": "2026-12-18T09:34:08.971Z"
+    },
+    {
+      "id": "aud-1797586433321-2aa396",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "UBAH_PENGATURAN",
+      "entityType": "system_settings",
+      "entityId": "settings",
+      "summary": "Memperbarui pengaturan sistem dan daftar master sekolah.",
+      "createdAt": "2026-12-18T09:33:53.322Z"
+    },
+    {
+      "id": "aud-1797586430229-163692",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "UBAH_PENGATURAN",
+      "entityType": "system_settings",
+      "entityId": "settings",
+      "summary": "Memperbarui pengaturan sistem dan daftar master sekolah.",
+      "createdAt": "2026-12-18T09:33:50.229Z"
+    },
+    {
+      "id": "aud-1797586401108-71e43d",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "HAPUS_PEGAWAI",
+      "entityType": "employees",
+      "entityId": "emp-1797518200616-bac0",
+      "summary": "Menghapus data pegawai Ustadz Fajar Maulana (Guru Bahasa Arab)",
+      "createdAt": "2026-12-18T09:33:21.108Z"
+    },
+    {
+      "id": "aud-1797586379484-a9a3bc",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "UBAH_PEGAWAI",
+      "entityType": "employees",
+      "entityId": "emp-1797518200616-bac0",
+      "summary": "Memperbarui data pegawai Ustadz Fajar Maulana",
+      "createdAt": "2026-12-18T09:32:59.484Z"
+    },
+    {
+      "id": "aud-1797586319907-2d7fc2",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "LOGIN",
+      "entityType": "users",
+      "entityId": "usr-admin-1",
+      "summary": "Ustadz Muhammad Taqiyyuddin, S.Pd. (administrator) masuk ke sistem SIAK AL IKHLASH.",
+      "createdAt": "2026-12-18T09:31:59.907Z"
+    },
+    {
+      "id": "aud-1797518200616-aa602f",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "TAMBAH_PEGAWAI",
+      "entityType": "employees",
+      "entityId": "emp-1797518200616-bac0",
+      "summary": "Menambahkan pegawai baru: Ustadz Fajar Maulana (Guru Bahasa Arab)",
+      "createdAt": "2026-12-17T14:36:40.616Z"
+    },
+    {
+      "id": "aud-1797518181666-dd1822",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "HAPUS_SISWA",
+      "entityType": "students",
+      "entityId": "stu-1797518145817-b78c",
+      "summary": "Menghapus data siswa Nadia Khairunnisa (NISN 0149999091) beserta akun login.",
+      "createdAt": "2026-12-17T14:36:21.666Z"
+    },
+    {
+      "id": "aud-1797518164837-116274",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "UBAH_SISWA",
+      "entityType": "students",
+      "entityId": "stu-1797518145817-b78c",
+      "summary": "Memperbarui data siswa Nadia Khairunnisa",
+      "createdAt": "2026-12-17T14:36:04.837Z"
+    },
+    {
+      "id": "aud-1797518145863-ca791d",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "TAMBAH_SISWA",
+      "entityType": "students",
+      "entityId": "stu-1797518145817-b78c",
+      "summary": "Menambahkan siswa Nadia Khairunnisa (NISN 0149999091) beserta akun login otomatis.",
+      "createdAt": "2026-12-17T14:35:45.863Z"
+    },
+    {
+      "id": "aud-1797518107663-222770",
+      "actorId": "usr-admin-1",
+      "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
+      "actorRole": "administrator",
+      "action": "LOGIN",
+      "entityType": "users",
+      "entityId": "usr-admin-1",
+      "summary": "Ustadz Muhammad Taqiyyuddin, S.Pd. (administrator) masuk ke sistem SIAK AL IKHLASH.",
+      "createdAt": "2026-12-17T14:35:07.663Z"
+    },
+    {
       "id": "aud-1797516267185-0d11e2",
       "actorId": "usr-admin-1",
       "actorName": "Ustadz Muhammad Taqiyyuddin, S.Pd.",
@@ -3095,5 +3238,5 @@
     "receipt": 7
   },
   "internalSessionSecret": "82a8f032ae6266c94dd8f385b2c35159608b81337d9df3ed85796ff5a12016c6",
-  "_blobRevision": 13
+  "_blobRevision": 26
 }
